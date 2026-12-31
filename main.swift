@@ -31,7 +31,12 @@ final class SystemCursor {
 
     /// Called every frame: macOS brings the pointer back now and then.
     func keepHidden() {
-        let visible = isVisibleFn.map { $0() != 0 } ?? (hideCount == 0)
+        let visible: Bool
+        if let isVisible = isVisibleFn {
+            visible = isVisible() != 0
+        } else {
+            visible = hideCount == 0
+        }
         if visible {
             CGDisplayHideCursor(CGMainDisplayID())
             hideCount += 1
