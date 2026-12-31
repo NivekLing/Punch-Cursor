@@ -1,6 +1,5 @@
 *.app
 *.dmg
-Punch-Cursor.zip
 notes.md
 __pycache__/
 .DS_Store

@@ -228,7 +228,7 @@ struct AboutView: View {
     @ObservedObject var settings: AppSettings
 
     private var version: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.10"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.11"
     }
 
     var body: some View {

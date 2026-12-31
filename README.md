@@ -5,10 +5,8 @@ PUNCH CURSOR
 In memory of Punch (2025.7.26 - 2026.12.11)
 
 Install
-  1. Quit the old Punch. Unzip, open Terminal, type  bash  and a space,
-     drag in build.sh, press Return.
+  1. Download Punch-Cursor.dmg from the latest release and open it.
   2. Drag Punch Cursor onto Applications (Replace if asked). Needs macOS 13+.
-  The first build takes a while: there are about 1,700 pictures.
 
 What Punch does (menu bar monkey, or Settings)
   Follow the pointer   as before (default)

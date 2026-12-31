@@ -22,5 +22,5 @@ jobs:
             exit 0
           fi
           awk -v head="## $VERSION" '$0 == head {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
-          gh release create "v$VERSION" Punch-Cursor.zip --target "$GITHUB_SHA" \
+          gh release create "v$VERSION" Punch-Cursor.dmg --target "$GITHUB_SHA" \
             --title "Punch Cursor $VERSION" --notes-file notes.md

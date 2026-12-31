@@ -57,7 +57,7 @@ import SwiftUI
                 state = .current
                 return
             }
-            guard let asset = release.assets.first(where: { $0.name == "Punch-Cursor.zip" }) else { throw Problem() }
+            guard let asset = release.assets.first(where: { $0.name == "Punch-Cursor.dmg" }) else { throw Problem() }
             download = asset.browser_download_url
             notes = release.body ?? ""
             state = .available(latest)
@@ -80,8 +80,15 @@ import SwiftUI
             let (file, response) = try await URLSession.shared.download(from: download)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Problem() }
             let work = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            try run("/usr/bin/ditto", ["-x", "-k", file.path, work.path])
+            // Open the disk image out of sight, copy the app out of it, and close it again.
+            let mount = work.appendingPathComponent("disk")
+            try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
+            let image = work.appendingPathComponent("Punch-Cursor.dmg")
+            try FileManager.default.moveItem(at: file, to: image)
+            try run("/usr/bin/hdiutil", ["attach", image.path, "-nobrowse", "-readonly", "-mountpoint", mount.path])
+            defer { try? run("/usr/bin/hdiutil", ["detach", mount.path, "-force"]) }
             let fresh = work.appendingPathComponent("Punch Cursor.app")
+            try run("/usr/bin/ditto", [mount.appendingPathComponent("Punch Cursor.app").path, fresh.path])
             let bundle = Bundle(url: fresh)
             guard bundle?.bundleIdentifier == Bundle.main.bundleIdentifier,
                   Self.isNewer(Self.version(of: bundle)) else { throw Problem() }

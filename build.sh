@@ -68,19 +68,15 @@ PLIST
 sed -i '' "s/__VERSION__/$VERSION/g" "$APP/Contents/Info.plist"
 codesign --force --sign - "$APP"
 
-# On GitHub: zip the app for the release and stop here.
-if [ -n "${CI:-}" ]; then
-  ditto -c -k --keepParent "$APP" Punch-Cursor.zip
-  exit 0
-fi
-
 # Disk image with the usual "drag to Applications" window
 STAGE="$(mktemp -d)"
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
-rm -f "Punch Cursor.dmg"
-hdiutil create -volname "Punch Cursor" -srcfolder "$STAGE" -ov -format UDZO "Punch Cursor.dmg" >/dev/null
+DMG="Punch-Cursor.dmg"
+rm -f "$DMG"
+hdiutil create -volname "Punch Cursor" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
 rm -rf "$STAGE" "$APP"
 
+if [ -n "${CI:-}" ]; then exit 0; fi   # GitHub only needs the disk image
 echo "Done. Drag Punch Cursor onto Applications, then open it from there."
-open "Punch Cursor.dmg"
+open "$DMG"
