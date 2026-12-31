@@ -205,7 +205,10 @@ struct SettingsView: View {
                 .pickerStyle(.segmented)
                 Toggle(settings.t("bucket"), isOn: $settings.bucket)
                 Toggle(settings.t("gravity"), isOn: $settings.gravity)
-                Toggle(settings.t("wallpaper"), isOn: $settings.wallpaper)
+                Toggle(isOn: $settings.wallpaper) {
+                    Text(settings.t("wallpaper"))
+                    Text(settings.t("wallpaperNote"))
+                }
                 Toggle(settings.t("outOfWay"), isOn: $settings.outOfWay)
                 Toggle(settings.t("sounds"), isOn: $settings.sounds)
                 Toggle(settings.t("pause"), isOn: $settings.paused)
@@ -228,7 +231,7 @@ struct AboutView: View {
     @ObservedObject var settings: AppSettings
 
     private var version: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.11"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.12"
     }
 
     var body: some View {

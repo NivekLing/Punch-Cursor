@@ -75,7 +75,7 @@ final class AppSettings: ObservableObject {
     @Published var pointer: PointerStyle { didSet { store.set(pointer.rawValue, forKey: "pointer") } }
     @Published var pointerSize: Double { didSet { store.set(pointerSize, forKey: "pointerSize") } }
     @Published var bucket: Bool { didSet { store.set(bucket, forKey: "bucket") } }
-    @Published var wallpaper: Bool { didSet { store.set(wallpaper, forKey: "wallpaper") } }
+    @Published var wallpaper: Bool { didSet { store.set(wallpaper, forKey: "wallpaperClimb") } }
     @Published var gravity: Bool { didSet { store.set(gravity, forKey: "gravity") } }
     var bucketX: Double { didSet { store.set(bucketX, forKey: "bucketX") } }
     var bucketY: Double { didSet { store.set(bucketY, forKey: "bucketY") } }
@@ -102,7 +102,7 @@ final class AppSettings: ObservableObject {
         pointerSize = scale > 0 ? scale : 1
         bucket = store.bool(forKey: "bucket")
         gravity = store.bool(forKey: "gravity")
-        wallpaper = store.object(forKey: "wallpaper") as? Bool ?? true
+        wallpaper = store.bool(forKey: "wallpaperClimb")   // off until asked for
         bucketX = store.object(forKey: "bucketX") as? Double ?? -100_000
         bucketY = store.object(forKey: "bucketY") as? Double ?? -100_000
         sounds = store.bool(forKey: "sounds")

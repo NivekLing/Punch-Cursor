@@ -159,6 +159,9 @@ enum World {
     /// the picture alone: it does not know what a building is.
     private static func wallpaperLines(on screen: NSScreen) -> [Ledge] {
         guard let url = NSWorkspace.shared.desktopImageURL(for: screen) else { return [] }
+        // Never open another app's private folder: macOS would ask about it at every launch.
+        let real = url.resolvingSymlinksInPath().path
+        if real.contains("/Library/Containers/") || real.contains("/Library/Group Containers/") { return [] }
         let key = url.path + NSStringFromRect(screen.frame)
         if let c = cached, c.key == key { return c.lines }
         var lines: [Ledge] = []
