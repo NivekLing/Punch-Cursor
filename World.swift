@@ -28,6 +28,9 @@ enum World {
         }
     }
 
+    /// With gravity on, the ground sits a little above the bottom edge of the screen.
+    static var lift: CGFloat = 0
+
     static let dockID = 1_000_000_000      // no window number gets this high
     static let rightFloorID = 999_999_999
     private static var dockCache: (key: String, until: Double, span: (CGFloat, CGFloat)?)? = nil
@@ -65,7 +68,7 @@ enum World {
     /// The ground under `x`: the top of the Dock where it is, the screen edge beside it.
     static func floorY(at x: CGFloat, on screen: NSScreen) -> CGFloat {
         if let dock = dockSpan(on: screen), x > dock.0, x < dock.1 { return screen.visibleFrame.minY }
-        return screen.frame.minY
+        return screen.frame.minY + lift
     }
 
     private static func windowList(_ options: CGWindowListOption) -> [[String: Any]] {
@@ -124,14 +127,15 @@ enum World {
     /// The floor, the Dock, window tops and wallpaper lines.
     static func ledges(on screen: NSScreen, room: CGFloat, wallpaper: Bool) -> [Ledge] {
         let area = screen.visibleFrame
-        let bottom = screen.frame.minY
+        let bottom = screen.frame.minY + lift
         var found: [Ledge] = []
         if let dock = dockSpan(on: screen) {
             found.append(Ledge(id: 0, x0: area.minX, x1: dock.0, y: bottom, base: bottom))
             found.append(Ledge(id: rightFloorID, x0: dock.1, x1: area.maxX, y: bottom, base: bottom))
             found.append(Ledge(id: dockID, x0: dock.0, x1: dock.1, y: area.minY, base: bottom))
         } else {
-            found.append(Ledge(id: 0, x0: area.minX, x1: area.maxX, y: area.minY, base: area.minY))
+            let ground = max(area.minY, bottom)
+            found.append(Ledge(id: 0, x0: area.minX, x1: area.maxX, y: ground, base: ground))
         }
         var covers: [NSRect] = []
         for window in windows() {

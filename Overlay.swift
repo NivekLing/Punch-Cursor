@@ -48,6 +48,7 @@ final class PunchView: NSView {
     var side: CGFloat = 220        // width of the picture on screen
     var angle: CGFloat = 0         // degrees, anticlockwise
     var pivot: CGFloat = 0         // how far above the centre he swings from
+    var stretch: CGFloat = 1       // taller or squatter: breathing and landing
     var under: [Prop] = []         // worn behind him
     var over: [Prop] = []          // worn in front
 
@@ -62,6 +63,14 @@ final class PunchView: NSView {
         turn.rotate(byDegrees: angle)
         turn.translateX(by: -centre.x, yBy: -(centre.y + pivot))
         turn.concat()
+        if stretch != 1 {                              // squash about his feet
+            let squash = NSAffineTransform()
+            let feet = centre.y - side * 0.3
+            squash.translateX(by: centre.x, yBy: feet)
+            squash.scaleX(by: 1 + (1 - stretch) * 0.6, yBy: stretch)
+            squash.translateX(by: -centre.x, yBy: -feet)
+            squash.concat()
+        }
         for prop in under { prop.draw() }
         image?.draw(in: NSRect(x: centre.x - side / 2, y: centre.y - side / 2, width: side, height: side),
                     from: .zero, operation: .sourceOver, fraction: 1)
@@ -79,6 +88,7 @@ final class HitView: NSView {
     var onRelease: () -> Void = {}
     private var start = NSPoint.zero
     private(set) var dragging = false
+    var handle: CGFloat? = nil          // the bucket's handle: 0 hanging down, 1 held up
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -111,6 +121,33 @@ final class HitView: NSView {
         let w = image.size.width, h = image.size.height
         image.draw(in: bounds, from: NSRect(x: w * 0.15, y: h * 0.15, width: w * 0.7, height: h * 0.7),
                    operation: .sourceOver, fraction: 1)
+        if let lift = handle { drawHandle(lift) }
+    }
+}
+
+extension HitView {
+    /// Drawn here so it can swing up from its two knobs when you carry the bucket.
+    fileprivate func drawHandle(_ lift: CGFloat) {
+        // Measured on the bucket picture, which is 320 across and shown from 48 to 272.
+        func point(_ x: CGFloat, _ y: CGFloat) -> NSPoint {
+            NSPoint(x: (x - 48) / 224 * bounds.width, y: (272 - y) / 224 * bounds.height)
+        }
+        let reach = 86 - 158 * lift
+        let path = NSBezierPath()
+        path.move(to: point(65, 126))
+        for i in 1...40 {
+            let t = CGFloat(i) / 40
+            path.line(to: point(160 - 95 * cos(.pi * t), 126 + reach * pow(max(0, sin(.pi * t)), 0.8)))
+        }
+        let unit = bounds.width / 224
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        NSColor(red: 0.09, green: 0.21, blue: 0.41, alpha: 1).setStroke()
+        path.lineWidth = 13 * unit
+        path.stroke()
+        NSColor(red: 0.95, green: 0.97, blue: 0.99, alpha: 1).setStroke()
+        path.lineWidth = 7 * unit
+        path.stroke()
     }
 }
 
@@ -324,14 +361,19 @@ enum Art {
         var list: [String] = []
         for d in 0..<8 {
             for kind in ["drag", "point", "carry", "solo", "solopoint"] {
-                list += (0..<12).map { "\(kind)\(d)_\($0)" }
+                list += (0..<16).map { "\(kind)\(d)_\($0)" }
             }
-            for kind in ["stickrun", "stickrunsolo"] { list += (0..<12).map { "\(kind)\(d)_\($0)" } }
+            for kind in ["stickrun", "stickrunsolo"] { list += (0..<16).map { "\(kind)\(d)_\($0)" } }
+            for kind in ["broom", "broomsolo", "panic", "panicsolo"] { list += (0..<4).map { "\(kind)\(d)_\($0)" } }
             for kind in ["run", "runsolo"] { list += (0..<8).map { "\(kind)\(d)_\($0)" } }
             for kind in ["hug", "look"] { list += (0..<4).map { "\(kind)\(d)_\($0)" } }
         }
         for suffix in ["", "solo"] {
             list.append("blink\(suffix)_0")
+            for pose in ["moodsad", "moodangry", "moodhappy", "smile", "belly"] {
+                list += (0..<4).map { "\(pose)\(suffix)_\($0)" }
+            }
+            for pose in ["scratch", "yawn", "peek", "shake"] { list += (0..<8).map { "\(pose)\(suffix)_\($0)" } }
             list += (0..<3).map { "tap\(suffix)_\($0)" }
             for pose in ["scared", "groom", "sleep", "wake", "watch"] {
                 list += (0..<4).map { "\(pose)\(suffix)_\($0)" }
@@ -343,7 +385,7 @@ enum Art {
         // Full tummy
         var plump: [String] = []
         for d in 0..<8 {
-            for kind in ["drag", "solo"] { plump += (0..<12).map { "f_\(kind)\(d)_\($0)" } }
+            for kind in ["drag", "solo"] { plump += (0..<16).map { "f_\(kind)\(d)_\($0)" } }
             for kind in ["hug", "look"] { plump += (0..<4).map { "f_\(kind)\(d)_\($0)" } }
         }
         for suffix in ["", "solo"] {

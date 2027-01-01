@@ -76,7 +76,7 @@ def paint(eyes='open',mouth='smile'):
             if eyes=='closed': d.arc(S(x-18,147,x+18,170),25,155,fill=(66,40,32),width=4*K)
             else: d.arc(S(x-18,155,x+18,178),205,335,fill=(66,40,32),width=4*K)
         else:
-            big=1.0 if eyes=='open' else 1.1
+            big=1.1 if eyes=='wide' else 1.0
             ex,ey=20*big,17.5*big
             def almond(d,grow=0,x=x,side=side):                  # rounded, outer corner a touch higher
                 pts=[]
@@ -111,6 +111,13 @@ def paint(eyes='open',mouth='smile'):
         d.arc(S(x-23,146,x+23,184),40,140,fill=(168,114,100),width=int(1.6*K))
         d.arc(S(x-27,150,x+27,194),55,125,fill=(180,128,112),width=K)
 
+    if eyes in ('sad','angry'):                              # heavy slanting lids
+        for x,side in ((125.5,-1),(194.5,1)):
+            inner,outer=x-side*25,x+side*25
+            low_in,low_out=(146,162) if eyes=='sad' else (164,145)
+            _fill(im,(206,146,124),poly([(inner,132),(outer,132),(outer,low_out),(inner,low_in)]),1.5)
+            d=ImageDraw.Draw(im)
+            d.line(S(inner,low_in,outer,low_out),fill=(74,42,32),width=int(3.6*K))
     # nose
     _fill(im,(234,134,120),oval(160,239,19,14),6,.9)
     _fill(im,(255,214,196),oval(160,232,7,6),4,.7)
@@ -132,7 +139,10 @@ def paint(eyes='open',mouth='smile'):
 
     # mouth
     lip=(138,86,82)
-    if mouth in ('open','small'):
+    if mouth=='frown':
+        d=ImageDraw.Draw(im)
+        d.line([((160+t*27)*K,(279+t*t*13)*K) for t in np.linspace(-1,1,40)],fill=(104,56,54),width=int(4*K),joint='curve')
+    elif mouth in ('open','small'):
         rx_,ry_=(14,13) if mouth=='open' else (7,6)
         _fill(im,(96,38,36),oval(160,283,rx_,ry_),1)
         _fill(im,(170,84,82),oval(160,283+ry_*.45,rx_*.6,ry_*.35),2)
@@ -184,6 +194,11 @@ def paint(eyes='open',mouth='smile'):
     for s_ in (-1,1):                                       # ragged fur edges on the sideburns
         _hairs(d,rng,240,160+s_*78,214,24,62,[(24,17,13),(40,28,20),(62,44,30)],10,.6,
                lambda x,y,s_=s_: math.pi*(.5-s_*.22))
+    if eyes in ('sad','angry'):                              # brows that say how he feels
+        d=ImageDraw.Draw(im)
+        for s_ in (-1,1):
+            inner,outer=((104,136) if eyes=='sad' else (150,108))
+            d.line(S(160+s_*10,inner,160+s_*34,(inner+outer)/2-3,160+s_*64,outer),fill=(38,25,18),width=int(8*K),joint='curve')
     im=im.resize((W,H),Image.LANCZOS)
     px=np.array(im,float)/255                               # same lift and sharpening as before
     px=np.clip((px**.86)*np.array((1.03,1.0,.99)),0,1)

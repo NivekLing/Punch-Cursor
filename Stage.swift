@@ -168,8 +168,44 @@ final class Stage: NSObject {
     private var nextHolidayCheck = 0.0
     private var nextCelebration = ProcessInfo.processInfo.systemUptime + 15
     private var watchUntil = 0.0
-    private let fireworks = FireworksView()
-    private lazy var fireworksWindow: OverlayPanel = makeOverlay(fireworks, level: Self.cursorLevel - 2, clickThrough: true)
+    private let sky = SkyView()
+    private lazy var skyWindow: OverlayPanel = makeOverlay(sky, level: Self.cursorLevel - 2, clickThrough: true)
+    private var climbX: CGFloat = 0
+
+    // Feelings
+    private let mood = Mood.shared
+    private var moodRoam = false               // what he feels takes him off on his own
+    private var episodeUntil = 0.0             // a burst of wanting attention, or of joy
+    private var episodeStart = 0.0
+    private var nextEpisode = ProcessInfo.processInfo.systemUptime + 25
+    private var moodSpot: NSPoint? = nil
+    private var nextShuffle = 0.0
+    private var wasAngry = false
+    private var smileUntil = 0.0
+    private var cardUntil = 0.0
+    private let emoteView = EmoteView()
+    private lazy var emoteWindow: OverlayPanel = makeOverlay(emoteView, level: Self.cursorLevel - 1, clickThrough: true)
+    private let cardView = CardView()
+    private lazy var cardWindow: OverlayPanel = makeOverlay(cardView, level: Self.cursorLevel - 1, clickThrough: true)
+
+    // Little movements
+    private var idleAct: (name: String, start: Double)? = nil
+    private var nextIdleAct = 0.0
+    private var lastSpot = NSPoint.zero
+    private var pace = CGVector.zero           // how fast he is really moving
+    private var landedAt = -10.0
+
+    // The broom, and the bucket in your hand
+    private var flight: NSPoint? = nil
+    private var flightFast = false
+    private var nextFlight = ProcessInfo.processInfo.systemUptime + 12
+    private var panicUntil = 0.0
+    private var pointerSpeed: CGFloat = 0
+    private var handleLift: CGFloat = 0
+    private var handleSwing: CGFloat = 0
+    private var bucketMouse = NSPoint.zero
+    private var bucketSpeed = CGVector.zero
+    private var lastSpill = 0.0
 
     // Leaving
     private(set) var leaving = false
@@ -237,6 +273,7 @@ final class Stage: NSObject {
     }
 
     func shutDown() {
+        mood.save()
         timer?.invalidate()
         cursor.restore()
     }
@@ -283,7 +320,10 @@ final class Stage: NSObject {
                 wasPaused = true
                 for panel in [window, tipWindow, toyWindow, hitWindow, bucketWindow, findWindow] { panel.orderOut(nil) }
                 for food in foods { food.panel.orderOut(nil) }
-                fireworksWindow.orderOut(nil)
+                skyWindow.orderOut(nil)
+                emoteWindow.orderOut(nil)
+                cardWindow.orderOut(nil)
+                mood.save()
                 cursor.restore()
             }
             return
@@ -302,13 +342,22 @@ final class Stage: NSObject {
             lastActivity = now
             lastPointerMove = now
         }
+        pointerSpeed = pointerSpeed * 0.8 + hypot(dx, mouse.y - lastMouse.y) / max(dt, 0.001) * 0.2
         lastMouse = mouse
+        World.lift = settings.gravity ? 5 : 0
+        mood.tick(Double(dt))
+        if dt > 0 {
+            pace = CGVector(dx: pace.dx * 0.8 + (position.x - lastSpot.x) / dt * 0.2,
+                            dy: pace.dy * 0.8 + (position.y - lastSpot.y) / dt * 0.2)
+        }
+        lastSpot = position
 
         updatePointer(mouse)
         updateToy(at: now, dt: dt, mouse: mouse)
         if now > nextHolidayCheck {
             holiday = Holiday.today(language: settings.language)
-            nextHolidayCheck = now + 30
+            if holiday?.occasion == settings.holidayOff { holiday = nil }
+            nextHolidayCheck = now + 1
         }
         settleFood(now)
         updateFood(dt)
@@ -336,13 +385,25 @@ final class Stage: NSObject {
         updateHit()
         updateBucket(dt)
         updateFind()
-        updateFireworks(now, dt)
+        updateSky(now, dt)
+        updateFeelings(now)
 
         if leaving && now > deadline { finish() }
     }
 
-    private func show(_ name: String) {
+    private func show(_ wanted: String) {
         guard scene != .gone else { return }
+        var name = wanted
+        var hover: CGFloat = 0
+        let travelling = ["drag", "point", "carry", "solo", "run", "stickrun"].contains { name.hasPrefix($0) }
+        if holiday == .halloween && scene == .living && travelling && !full {
+            // On Halloween he flies. Too fast, and he is barely hanging on.
+            let speed = hypot(pace.dx, pace.dy)
+            if speed > 480 || (following && pointerSpeed > 1800) { panicUntil = clock + 0.7 }
+            let scared = clock < panicUntil
+            name = "\(scared ? "panic" : "broom")\(solo)\(facing)_\(Int(clock * (scared ? 12 : 6)) % 4)"
+            hover = width * 0.06 + sin(CGFloat(clock.truncatingRemainder(dividingBy: 100)) * 5) * width * 0.025
+        }
         // On the wallpaper he is behind your windows. He keeps his size.
         var level = Int(CGWindowLevelForKey(.cursorWindow)) - 1
         var far = support?.onWallpaper ?? false
@@ -358,11 +419,21 @@ final class Stage: NSObject {
         view.image = frames.image(picture)
         dress(picture, pose: name)
         view.side = width
-        view.angle = angle
+        // A lean into the way he is going, breathing at rest, a squash when he lands.
+        let lean = scene == .living && hover == 0 ? max(-5, min(5, -pace.dx / width * 2.2)) : 0
+        view.angle = angle + lean
+        var stretch: CGFloat = 1
+        let since = CGFloat(clock - landedAt)
+        if since < 0.6 {
+            stretch = 1 - 0.14 * exp(-since * 8) * cos(since * 24)
+        } else if hypot(pace.dx, pace.dy) < 8 && scene == .living {
+            stretch = 1 + 0.015 * sin(CGFloat(clock.truncatingRemainder(dividingBy: 1000)) * 2.3)
+        }
+        view.stretch = stretch
         view.pivot = scene == .held ? width * 0.17 : 0
         view.needsDisplay = true
         let half = width * 0.8
-        window.setFrameOrigin(NSPoint(x: position.x - half, y: position.y - half))
+        window.setFrameOrigin(NSPoint(x: position.x - half, y: position.y - half + hover))
         window.alphaValue = menus.contains(where: { $0.intersects(body(position)) }) ? 0.25 : 1
         window.orderFrontRegardless()
     }
@@ -490,7 +561,7 @@ final class Stage: NSObject {
         if pointing { kind = toyHeld ? "point" : "solopoint" }
         else if !toyHeld { kind = "solo" }
         else { kind = carrying && !full ? "carry" : "drag" }
-        return "\(kind)\(facing)_\(Int(gait * 12) % 12)"
+        return "\(kind)\(facing)_\(Int(gait * 16) % 16)"
     }
 
     /// Sitting: looks about, has an apple, grooms, blinks.
@@ -501,12 +572,20 @@ final class Stage: NSObject {
         let calm = "\(seat)\(facing)_\(Int(now * pace) % 4)"
         if facing != 0 { return calm }
         let idle = now - max(idleSince, lastStep)
-        if idle > 6 && !full {
-            switch Int((idle - 6) / 6) % 4 {
-            case 0, 3: return "eatapple\(solo)_\(Int(now * 4) % 8)"
-            case 2: return "groom\(solo)_\(Int(now * 4) % 4)"
-            default: break
+        if idle > 2.5 && !full {                          // small things that make him seem alive
+            if let act = idleAct {
+                let frame = Int((now - act.start) * 5.5)
+                if act.name == "eatapple" && frame < 16 { return "eatapple\(solo)_\(frame % 8)" }
+                if act.name == "groom" && frame < 12 { return "groom\(solo)_\(frame % 4)" }
+                if act.name != "eatapple" && act.name != "groom" && frame < 8 { return "\(act.name)\(solo)_\(frame)" }
+                idleAct = nil
+                nextIdleAct = now + Double.random(in: 2...6)
+            } else if now > nextIdleAct {
+                let name = ["peek", "peek", "scratch", "yawn", "shake", "groom", "eatapple"].randomElement() ?? "peek"
+                idleAct = (name, now)
             }
+        } else {
+            idleAct = nil
         }
         if now > nextBlink + 0.16 { nextBlink = now + Double.random(in: 2...5) }
         else if now > nextBlink { return "blink\(solo)_0" }
@@ -574,7 +653,7 @@ final class Stage: NSObject {
     // MARK: - Living
 
     private var following: Bool {
-        settings.behaviour == .follow || (settings.behaviour == .auto && visiting)
+        !moodRoam && (settings.behaviour == .follow || (settings.behaviour == .auto && visiting))
     }
 
     private var roaming: Bool { !following }
@@ -605,6 +684,9 @@ final class Stage: NSObject {
 
     private func live(_ now: Double, _ dt: CGFloat, mouse: NSPoint, dx: CGFloat) -> String {
         decide(now)
+        let feeling = mood.feeling
+        startEpisode(feeling, now, mouse: mouse)
+        moodRoam = feeling == .angry || feeling == .hungry || feeling == .starving || now < episodeUntil
         let chasing = stuffedUntil == 0 && toyView.doll != nil && (toyDragged || fetching)
         let screen = World.screen(at: following ? mouse : position) ?? NSScreen.screens[0]
         let area = screen.visibleFrame
@@ -676,6 +758,7 @@ final class Stage: NSObject {
         // Things he stops to do.
         if now < eatUntil { facing = 0; velocity = 0; return "eat\(eating)\(solo)_\(Int(now * 5) % 8)" }
         if now < cheerUntil { facing = 0; velocity = 0; return "cheer\(solo)_\(Int(now * 8) % 8)" }
+        if now < smileUntil { facing = 0; velocity = 0; return "smile\(solo)_\(Int(now * 5) % 4)" }
         if now < scaredUntil { facing = 0; velocity = 0; return "scared\(solo)_\(Int(now * 14) % 4)" }
         if now < tapUntil && !full { facing = 0; return "tap\(solo)_\(Int(now * 9) % 3)" }
 
@@ -737,6 +820,7 @@ final class Stage: NSObject {
                 eat(food, at: now)
             } else if meal == nil, let thing = find {
                 playing = thing.kind
+                mood.played()
                 playUntil = now + Double.random(in: 11...19)
                 playSpot = nil
                 find = nil
@@ -745,6 +829,7 @@ final class Stage: NSObject {
             velocity = 0
             return sitting(now)
         }
+        if goal == nil && rest == .awake, let picture = feel(feeling, now, dt, mouse: mouse, on: screen) { return picture }
         climbingTo = nil
 
         if let goal = goal {
@@ -757,7 +842,7 @@ final class Stage: NSObject {
             if gap < 10 { escaping = false }
             var cap: CGFloat = toyHeld ? 650 : 800
             if now < strollUntil { cap = 130 }
-            if forSnack { cap = 320 }
+            if forSnack { cap = feeling == .starving ? 55 : feeling == .hungry ? 110 : 320 }
             if chasing { cap = 430 }
             if escaping { cap = 720 }
             if full { cap = 100 }          // heavy tummy
@@ -769,6 +854,7 @@ final class Stage: NSObject {
             }
             if let thing = find, meal == nil, !chasing, gap < width * 0.12 {
                 playing = thing.kind
+                mood.played()
                 playUntil = now + Double.random(in: 11...19)
                 playSpot = nil
                 find = nil
@@ -786,7 +872,174 @@ final class Stage: NSObject {
             return sitting(now)
         }
         escaping = false
+        if let picture = fly(now, dt, on: screen) { return picture }
         return roam(now, dt, on: screen)
+    }
+
+    // MARK: - Feelings
+
+    /// Fond or cheerful, he now and then breaks off to show it, even from following you.
+    private func startEpisode(_ feeling: Mood.Feeling, _ now: Double, mouse: NSPoint) {
+        guard feeling == .loving || feeling == .happy, now > nextEpisode, rest == .awake, !full,
+              toyView.doll == nil, !following || now - lastPointerMove > 2,
+              let screen = World.screen(at: following ? mouse : position) else { return }
+        nextEpisode = now + Double.random(in: 45...100)
+        episodeStart = now
+        episodeUntil = now + (feeling == .loving ? 14 : 9)
+        let area = screen.visibleFrame
+        if feeling == .loving {                          // comes to you
+            moodSpot = NSPoint(x: min(max(mouse.x + width * 0.35, area.minX + width * 0.3), area.maxX - width * 0.3),
+                               y: max(mouse.y - width * 0.35, World.floorY(at: mouse.x, on: screen) + feet))
+        } else {
+            moodSpot = nearby(on: screen)
+        }
+    }
+
+    /// What he does about how he feels, when nothing else needs him. Nil means carry on as usual.
+    private func feel(_ feeling: Mood.Feeling, _ now: Double, _ dt: CGFloat, mouse: NSPoint, on screen: NSScreen) -> String? {
+        let angry = feeling == .angry
+        if angry && !wasAngry {                          // he stomps off
+            moodSpot = nearby(on: screen)
+            episodeUntil = 0
+        }
+        wasAngry = angry
+
+        let episode = now < episodeUntil
+        guard angry || feeling == .hungry || feeling == .starving || episode else {
+            moodSpot = nil
+            return nil
+        }
+
+        if feeling == .hungry && now > nextShuffle {     // a slow few steps now and then
+            nextShuffle = now + Double.random(in: 12...25)
+            moodSpot = NSPoint(x: position.x + (Bool.random() ? 1 : -1) * width * 0.6, y: position.y)
+        }
+        if feeling == .starving { moodSpot = nil }
+        support = nil
+        dropTo = nil
+        plan = .rest(until: 0)
+        fallX = 0
+
+        if var spot = moodSpot {
+            let margin = width * 0.25
+            spot.x = min(max(spot.x, screen.frame.minX + margin), screen.frame.maxX - margin)
+            let cap: CGFloat = feeling == .hungry ? 45 : 320
+            if settings.gravity {
+                let ground = groundY(at: spot.x, below: spot.y - feet, on: screen)
+                if let picture = trek(to: NSPoint(x: spot.x, y: ground), now, dt, on: screen, cap: cap) { return picture }
+                moodSpot = nil
+            } else if hypot(spot.x - position.x, spot.y - position.y) > 8 {
+                move(to: spot, now: now, dt: dt, hurry: cap > 100, cap: cap)
+                return stride(now, dt, speed: velocity, running: false)
+            } else {
+                moodSpot = nil
+            }
+        } else if settings.gravity, let picture = trek(to: NSPoint(x: position.x, y: position.y - feet), now, dt, on: screen) {
+            return picture                                // in the air: down he comes
+        }
+
+        facing = 0
+        velocity = 0
+        idleSince = now
+        if angry { return "moodangry\(solo)_\(Int(now * 3) % 4)" }
+        if feeling == .starving || feeling == .hungry { return "moodsad\(solo)_\(Int(now * 1.5) % 4)" }
+        if feeling == .loving {                           // smiles, then shows you his belly
+            if now - episodeStart < 3.5 { return "smile\(solo)_\(Int(now * 5) % 4)" }
+            return "belly\(solo)_\(Int(now * 4) % 4)"
+        }
+        if now > nextShuffle {                            // hyper: hops about, then dashes off
+            nextShuffle = now + 2.5
+            if now > episodeStart + 2 { moodSpot = nearby(on: screen) }
+        }
+        return "moodhappy\(solo)_\(Int(now * 9) % 4)"
+    }
+
+    /// Halloween, roaming: every so often a flight across the screen, sometimes far too fast.
+    private func fly(_ now: Double, _ dt: CGFloat, on screen: NSScreen) -> String? {
+        guard holiday == .halloween, !full, rest == .awake else { flight = nil; return nil }
+        if flight == nil && now > nextFlight {
+            let area = screen.visibleFrame
+            var spot = NSPoint(x: CGFloat.random(in: (area.minX + width * 0.5)...(area.maxX - width * 0.5)),
+                               y: CGFloat.random(in: (area.minY + width * 0.4)...(area.maxY - width * 0.6)))
+            if settings.gravity { spot.y = groundY(at: spot.x, below: spot.y, on: screen) + feet }
+            flight = spot
+            flightFast = Double.random(in: 0..<1) < 0.35
+            nextFlight = now + Double.random(in: 20...50)
+        }
+        guard let spot = flight else { return nil }
+        support = nil
+        dropTo = nil
+        plan = .rest(until: 0)
+        fallX = 0
+        fallY = 0
+        if hypot(spot.x - position.x, spot.y - position.y) < 10 {
+            flight = nil
+            velocity = 0
+            return nil
+        }
+        move(to: spot, now: now, dt: dt, hurry: true, cap: flightFast ? 850 : 280)
+        return stride(now, dt, speed: velocity, running: false)
+    }
+
+    /// The sign over his head, and the card you get for clicking him.
+    private func updateFeelings(_ now: Double) {
+        let shown = scene == .living || scene == .held
+        var sign = ""
+        if shown && rest == .awake {
+            switch mood.feeling {
+            case .angry: sign = "💢"
+            case .starving: sign = "💧"
+            case .hungry: sign = Int(now / 4) % 2 == 0 ? "🍎" : "💧"
+            case .loving: if now < episodeUntil || now < smileUntil { sign = "♥" }
+            case .happy: if now < episodeUntil { sign = "♪" }
+            case .calm: break
+            }
+            if now < smileUntil && mood.feeling != .angry { sign = "♥" }
+        }
+        emoteView.sign = sign
+        if sign.isEmpty {
+            emoteWindow.orderOut(nil)
+        } else {
+            let side = max(26, width * 0.17)
+            emoteWindow.setFrame(NSRect(x: position.x + width * 0.14, y: position.y + width * 0.2 + sin(CGFloat(now.truncatingRemainder(dividingBy: 100)) * 4) * 3,
+                                        width: side, height: side), display: true)
+            emoteWindow.orderFrontRegardless()
+        }
+
+        guard shown && now < cardUntil, let screen = World.screen(at: position) else {
+            cardWindow.orderOut(nil)
+            return
+        }
+        let size = NSSize(width: 290, height: 108)
+        let x = min(max(position.x - size.width / 2, screen.frame.minX + 8), screen.frame.maxX - size.width - 8)
+        var y = position.y + width * 0.38
+        if y + size.height > screen.visibleFrame.maxY { y = position.y - width * 0.35 - size.height }
+        cardView.bars = [(settings.t("affection"), mood.affection, .systemPink),
+                         (settings.t("happiness"), mood.happiness, .systemOrange),
+                         (settings.t("fullness"), mood.fullness, .systemGreen)]
+        cardView.needsDisplay = true
+        cardWindow.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
+        cardWindow.orderFrontRegardless()
+    }
+
+    private func showCard() {
+        let feeling = mood.feeling
+        let pose: String
+        switch feeling {
+        case .angry: pose = "moodangry_0"
+        case .hungry, .starving: pose = "moodsad_0"
+        default: pose = "smile_1"
+        }
+        let picture = (settings.style == .cute ? "c_" : "") + pose
+        cardView.title = settings.t("feeling_" + feeling.rawValue)
+        cardView.portrait = frames.image(picture)
+        if let anchor = frames.anchors[picture], let image = cardView.portrait {
+            // Anchors count from the top; pictures are cropped from the bottom.
+            let x = CGFloat(anchor[0] + anchor[3]) / 2, y = CGFloat(anchor[1] + anchor[4]) / 2, half: CGFloat = 0.15
+            cardView.crop = NSRect(x: (x - half) * image.size.width, y: (1 - y - half) * image.size.height,
+                                   width: half * 2 * image.size.width, height: half * 2 * image.size.height)
+        }
+        cardUntil = clock + 4
     }
 
     private func fallAsleep(_ now: Double) {
@@ -872,10 +1125,11 @@ final class Stage: NSObject {
         }
         move(to: spot, now: now, dt: dt, hurry: true, cap: 300)
         gait += min(Double(velocity / (width * 0.55)), 2.8) * Double(dt)
-        return "stickrun\(solo)\(facing)_\(Int(gait * 12) % 12)"
+        return "stickrun\(solo)\(facing)_\(Int(gait * 16) % 16)"
     }
 
     private func land(on ledge: Ledge, _ now: Double) {
+        landedAt = now
         position.y = ledge.y + feet
         support = ledge
         fallX = 0
@@ -1090,12 +1344,18 @@ final class Stage: NSObject {
 
     private func pet() {
         if rest == .asleep { wakeUp() }
-        else if scene == .living { tapUntil = clock + 0.5 }
+        else if scene == .living {
+            mood.petted()
+            if mood.feeling != .angry { smileUntil = clock + 2.5 }
+            showCard()
+        }
     }
 
     private func pickUp() {
         guard scene == .living, roaming, !leaving else { return }
         rest = .awake
+        mood.rough()
+        flight = nil
         scene = .held
         sceneStart = clock
         dropTo = nil
@@ -1178,9 +1438,53 @@ final class Stage: NSObject {
                 placeBucket()
                 bucketWindow.orderFrontRegardless()
             }
+            carryBucket(dt)
             if settings.gravity && !bucketView.dragging { dropBucket(dt) } else { bucketFall = 0 }
         } else {
             bucketWindow.orderOut(nil)
+        }
+    }
+
+    /// Held by the handle it swings up into your hand; rush it about and food spills out.
+    private func carryBucket(_ dt: CGFloat) {
+        let held = bucketView.dragging
+        handleSwing += (((held ? 1 : 0) - handleLift) * 170 - handleSwing * 15) * dt
+        handleLift += handleSwing * dt
+        if bucketView.handle == nil || abs((bucketView.handle ?? 0) - handleLift) > 0.003 {
+            bucketView.handle = handleLift
+            bucketView.needsDisplay = true
+        }
+        let mouse = NSEvent.mouseLocation
+        let side = bucketWindow.frame.height
+        if held {
+            // The top of the raised handle settles under your pointer.
+            let grip = NSPoint(x: side / 2, y: side * (272 - 56) / 224)
+            let ease = min(1, dt * 14)
+            bucketGrip.x += (grip.x - bucketGrip.x) * ease
+            bucketGrip.y += (grip.y - bucketGrip.y) * ease
+            bucketWindow.setFrameOrigin(NSPoint(x: mouse.x - bucketGrip.x, y: mouse.y - bucketGrip.y))
+            bucketSpeed = CGVector(dx: bucketSpeed.dx * 0.7 + (mouse.x - bucketMouse.x) / max(dt, 0.001) * 0.3,
+                                   dy: bucketSpeed.dy * 0.7 + (mouse.y - bucketMouse.y) / max(dt, 0.001) * 0.3)
+            if hypot(bucketSpeed.dx, bucketSpeed.dy) > 2200 && clock - lastSpill > 1.5 { spill() }
+        } else {
+            bucketSpeed = .zero
+        }
+        bucketMouse = mouse
+    }
+
+    private func spill() {
+        lastSpill = clock
+        let box = bucketWindow.frame
+        guard let screen = World.screen(at: NSPoint(x: box.midX, y: box.midY)) else { return }
+        let mouth = NSPoint(x: box.midX, y: box.minY + box.height * (272 - 122) / 224)
+        for _ in 0..<Int.random(in: 3...5) {
+            guard let kind = Art.snacks.randomElement() else { continue }
+            let drift = bucketSpeed.dx * CGFloat.random(in: 0.02...0.12)
+            let x = min(max(box.midX + drift + CGFloat.random(in: -0.9...0.9) * width, screen.frame.minX + width * 0.2),
+                        screen.frame.maxX - width * 0.2)
+            var y = max(screen.frame.minY + width * 0.06, box.minY - CGFloat.random(in: 0...0.6) * width)
+            if settings.gravity { y = groundY(at: x, below: box.minY + width * 0.2, on: screen) + width * 0.044 }
+            toss(kind, from: mouth, to: NSPoint(x: x, y: y), scale: 1, arc: width * CGFloat.random(in: 0.1...0.35))
         }
     }
 
@@ -1188,7 +1492,7 @@ final class Stage: NSObject {
     private func dropBucket(_ dt: CGFloat) {
         var origin = bucketWindow.frame.origin
         let side = bucketWindow.frame.height
-        let margin = side * 0.067                       // empty space under the bucket in its picture
+        let margin = side * 0.025                       // empty space under the bucket in its picture
         guard let screen = World.screen(at: NSPoint(x: bucketWindow.frame.midX, y: bucketWindow.frame.midY)) else { return }
         var bottom = origin.y + margin
         // Let go a little below a ledge's edge and it still lands on it.
@@ -1229,7 +1533,7 @@ final class Stage: NSObject {
     }
 
     /// One step toward something standing at `spot`. Nil once he is there.
-    private func trek(to spot: NSPoint, _ now: Double, _ dt: CGFloat, on screen: NSScreen) -> String? {
+    private func trek(to spot: NSPoint, _ now: Double, _ dt: CGFloat, on screen: NSScreen, cap: CGFloat = 320) -> String? {
         func climbing() -> String {
             facing = 4
             lastStep = now
@@ -1237,12 +1541,13 @@ final class Stage: NSObject {
             return "climb\(solo)_\(Int(gait * 8) % 8)"
         }
         if let top = climbingTo {
-            if abs(top - spot.y) > 20 {
-                climbingTo = nil                       // what he was climbing to has moved
+            if groundY(at: climbX, below: top + 2, on: screen) < top - 4 {
+                climbingTo = nil                       // what he was climbing to has gone
             } else {
                 position.y += 110 * dt
                 if position.y - feet >= top {
                     position.y = top + feet
+                    position.x = climbX
                     climbingTo = nil
                     facing = 0
                 }
@@ -1263,13 +1568,24 @@ final class Stage: NSObject {
         position.y = ground + feet
         let gap = spot.x - position.x
         if abs(gap) > width * 0.1 {
-            velocity = full ? 100 : 320
-            position.x += (gap > 0 ? 1 : -1) * min(abs(gap), velocity * dt)
+            velocity = full ? min(cap, 100) : cap
+            let way: CGFloat = gap > 0 ? 1 : -1
+            let step = min(abs(gap), velocity * dt)
+            // The Dock's side is a wall: up it he climbs.
+            let ahead = position.x + way * (step + width * 0.05)
+            let wall = World.floorY(at: ahead, on: screen)
+            if wall > ground + 8 {
+                climbingTo = wall
+                climbX = ahead
+                return climbing()
+            }
+            position.x += way * step
             lastStep = now
             turn(toward: gap > 0 ? 2 : 6, at: now)
             return stride(now, dt, speed: velocity, running: false)
         }
         if spot.y - ground > 12 {                      // it is up there: climb
+            climbX = position.x
             climbingTo = spot.y
             return climbing()
         }
@@ -1307,7 +1623,7 @@ final class Stage: NSObject {
     private func dress(_ picture: String, pose: String) {
         view.under = []
         view.over = []
-        guard let today = holiday, !settings.bareHolidays.contains(today.rawValue),
+        guard let today = holiday,
               let anchor = frames.anchors[picture], anchor.count == 6,
               let hat = frames.image(today.hat) else { return }
         let corner = width * 0.3                       // the window is 1.6 widths across
@@ -1317,18 +1633,23 @@ final class Stage: NSObject {
         view.over.append(Prop(image: hat, at: spot(anchor[0], anchor[1]),
                               size: NSSize(width: width * 0.36, height: width * 0.36),
                               pin: NSPoint(x: 0.5, y: 196.0 / 256), roll: CGFloat(anchor[2])))
-        let lying = pose.hasPrefix("sleep") || pose.hasPrefix("stuffed")
+        let lying = pose.hasPrefix("sleep") || pose.hasPrefix("stuffed") || pose.hasPrefix("belly")
         if today == .halloween && !lying, let cape = frames.image("cape") {
             let prop = Prop(image: cape, at: spot(anchor[3], anchor[4]),
                             size: NSSize(width: width * 0.46, height: width * 0.32),
                             pin: NSPoint(x: 0.5, y: 40.0 / 256), roll: 0)
             if anchor[5] > 0 { view.over.insert(prop, at: 0) } else { view.under.append(prop) }
         }
+        if today == .lunar && !lying && anchor[5] == 0, let collar = frames.image("collar") {
+            view.over.insert(Prop(image: collar, at: spot(anchor[3], anchor[4]),
+                                  size: NSSize(width: width * 0.3, height: width * 0.3),
+                                  pin: NSPoint(x: 0.5, y: 60.0 / 256), roll: 0), at: 0)
+        }
     }
 
     /// Now and then on a holiday: he watches fireworks, or cheers.
     private func celebrate(_ now: Double, busy: Bool) -> String? {
-        guard settings.festive, let today = holiday, !busy,
+        guard let today = holiday, !busy,
               find == nil, !menus.contains(where: { $0.intersects(body(position)) }) else {
             watchUntil = 0
             return nil
@@ -1355,17 +1676,21 @@ final class Stage: NSObject {
         return "watch\(solo)_\(Int(now * 3) % 4)"
     }
 
-    private func updateFireworks(_ now: Double, _ dt: CGFloat) {
-        let showing = now < watchUntil && scene == .living
-        if showing && !fireworksWindow.isVisible {
-            let size = NSSize(width: width * 3, height: width * 2)
-            fireworksWindow.setFrame(NSRect(x: position.x - size.width / 2, y: position.y + width * 0.15,
-                                            width: size.width, height: size.height), display: false)
-            fireworksWindow.orderFrontRegardless()
+    private func updateSky(_ now: Double, _ dt: CGFloat) {
+        let fireworks = now < watchUntil && scene == .living
+        let flying = holiday == .halloween || holiday == .lunar
+        guard !leaving, let screen = World.screen(at: position), fireworks || flying || !sky.isEmpty else {
+            skyWindow.orderOut(nil)
+            return
         }
-        guard fireworksWindow.isVisible else { return }
-        fireworks.step(dt, launching: showing)
-        if !showing && fireworks.isEmpty { fireworksWindow.orderOut(nil) }
+        if skyWindow.frame != screen.frame { skyWindow.setFrame(screen.frame, display: false) }
+        let punch = CGPoint(x: position.x - screen.frame.minX, y: position.y - screen.frame.minY)
+        sky.step(dt, holiday: holiday, fireworks: fireworks, punch: punch, width: width)
+        if sky.isEmpty {
+            skyWindow.orderOut(nil)
+        } else if !skyWindow.isVisible {
+            skyWindow.orderFrontRegardless()
+        }
     }
 
     /// One treat per tap. With fifteen out, the oldest one left vanishes to make room.
@@ -1471,6 +1796,7 @@ final class Stage: NSObject {
         food.panel.orderOut(nil)
         foods.removeAll { $0.id == food.id }
         targetFood = nil
+        mood.fed()
         eating = food.kind
         eatUntil = now + 2.6
         idleSince = now
@@ -1549,6 +1875,7 @@ final class Stage: NSObject {
     private func grabToy() {
         guard toyView.doll != nil, !leaving else { return }
         toyDragged = true
+        mood.rough()
         dragStarted = clock
         lastActivity = dragStarted
         toyView.doll?.grab(at: NSEvent.mouseLocation)
@@ -1617,6 +1944,12 @@ final class Stage: NSObject {
         findWindow.orderOut(nil)
         hitWindow.orderOut(nil)
         bucketWindow.orderOut(nil)
+        emoteWindow.orderOut(nil)
+        cardWindow.orderOut(nil)
+        skyWindow.orderOut(nil)
+        moodRoam = false
+        flight = nil
+        mood.save()
         cursor.restore()
         tipWindow.orderOut(nil)
         support = nil

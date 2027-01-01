@@ -9,7 +9,7 @@ struct RootView: View {
             GuideView(settings: settings, frames: frames)
                 .tabItem { Text(settings.t("tabGuide")) }
                 .tag(WindowTab.guide)
-            CursorView(settings: settings)
+            CursorView(settings: settings, frames: frames)
                 .tabItem { Text(settings.t("tabCursor")) }
                 .tag(WindowTab.cursor)
             SettingsView(settings: settings)
@@ -30,14 +30,17 @@ struct RootView: View {
 struct GuideView: View {
     @ObservedObject var settings: AppSettings
     let frames: Frames
+    @ObservedObject private var feelings = Mood.shared
     @Environment(\.colorScheme) private var scheme
 
     @State private var mood = "idle"
     @State private var facing = 0
     @State private var moodUntil = 0.0
 
+    private var holiday: Holiday? { Holiday.today(language: settings.language) }
+
     var body: some View {
-        VStack(spacing: 18) {
+        VStack(spacing: 12) {
             ZStack {
                 if let zoo = frames.image(scheme == .dark ? "zoo_night" : "zoo_day") {
                     Image(nsImage: zoo).resizable().scaledToFill()
@@ -45,25 +48,49 @@ struct GuideView: View {
                 TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
                     punch(at: context.date.timeIntervalSinceReferenceDate)
                 }
-                .offset(y: 12)
+                .offset(y: 10)
             }
-            .frame(width: 520, height: 312)
+            .frame(width: 480, height: 260)
             .clipShape(RoundedRectangle(cornerRadius: 14))
 
             Text("Punch").font(.title).bold()
             Text("2025.7.26 – 2026.12.11").font(.callout).foregroundColor(.secondary)
             Text(settings.t("memorial"))
-                .font(.title3)
                 .multilineTextAlignment(.center)
-                .lineSpacing(5)
+                .lineSpacing(4)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 28)
+            if let today = holiday {                    // only there on the day itself
+                Toggle(isOn: surprise(today)) {
+                    Text("\(settings.t("holidayToggle")) · \(settings.t(today.key))")
+                }
+                .toggleStyle(.switch)
+            }
+            VStack(spacing: 6) {
+                bar("affection", feelings.affection, .pink)
+                bar("happiness", feelings.happiness, .orange)
+                bar("fullness", feelings.fullness, .green)
+            }
+            .frame(width: 320)
             Spacer(minLength: 0)
         }
         .padding(8)
         .onReceive(Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()) { _ in
             chooseMood()
         }
+    }
+
+    private func bar(_ key: String, _ value: Int, _ colour: Color) -> some View {
+        HStack(spacing: 10) {
+            Text(settings.t(key)).font(.callout).frame(width: 80, alignment: .leading)
+            ProgressView(value: Double(value), total: 100).tint(colour)
+            Text("\(value)%").font(.callout).monospacedDigit().frame(width: 42, alignment: .trailing)
+        }
+    }
+
+    private func surprise(_ today: Holiday) -> Binding<Bool> {
+        Binding(get: { settings.holidayOff != today.occasion },
+                set: { settings.holidayOff = $0 ? "" : today.occasion })
     }
 
     private func chooseMood() {
@@ -79,7 +106,7 @@ struct GuideView: View {
         let suffix = toy ? "" : "solo"
         let name: String
         switch mood {
-        case "walk": name = "\(toy ? "drag" : "solo")\(facing)_\(Int(time * 13) % 12)"
+        case "walk": name = "\(toy ? "drag" : "solo")\(facing)_\(Int(time * 17) % 16)"
         case "run": name = "run\(suffix)\(facing)_\(Int(time * 16) % 8)"
         case "eat": name = "eatapple\(suffix)_\(Int(time * 5) % 8)"
         case "wave": name = "wave\(suffix)_\(Int(time * 9) % 8)"
@@ -93,11 +120,24 @@ struct GuideView: View {
 
     @ViewBuilder
     private func punch(at time: Double) -> some View {
-        if let image = frames.image(frameName(at: time)) {
-            Image(nsImage: image)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: 290, height: 290)
+        let name = frameName(at: time)
+        let side: CGFloat = 245
+        if let image = frames.image(name) {
+            ZStack {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: side, height: side)
+                if let today = holiday, settings.holidayOff != today.occasion,
+                   let hat = frames.image(today.hat), let anchor = frames.anchors[name] {
+                    Image(nsImage: hat)
+                        .resizable()
+                        .frame(width: side * 0.36, height: side * 0.36)
+                        .rotationEffect(.degrees(-anchor[2]), anchor: UnitPoint(x: 0.5, y: 196.0 / 256))
+                        .offset(x: side * (CGFloat(anchor[0]) - 0.5),
+                                y: side * (CGFloat(anchor[1]) - 0.5) - side * 0.36 * (196.0 / 256 - 0.5))
+                }
+            }
         } else {
             Color.clear
         }
@@ -108,38 +148,106 @@ struct GuideView: View {
 
 struct CursorView: View {
     @ObservedObject var settings: AppSettings
+    let frames: Frames
 
     var body: some View {
-        Form {
-            Section(settings.t("pointer")) {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 10) {
-                    ForEach(PointerStyle.allCases) { style in
-                        button(for: style)
+        VStack(spacing: 8) {
+            preview
+            Form {
+                Section(settings.t("pointer")) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 10) {
+                        ForEach(PointerStyle.allCases) { style in
+                            button(for: style)
+                        }
                     }
                 }
-                Picker(settings.t("pointerSize"), selection: $settings.pointerSize) {
-                    ForEach(pointerSizes) { choice in
-                        Text(settings.t(choice.key)).tag(choice.width)
+                Section(settings.t("pointerSize")) {
+                    size($settings.pointerSize, from: pointerSizes.first?.width ?? 0.85,
+                         to: pointerSizes.last?.width ?? 1.9)
+                }
+                Section(settings.t("style")) {
+                    HStack(spacing: 14) {
+                        ForEach(PunchStyle.allCases) { style in
+                            face(for: style)
+                        }
                     }
                 }
-                .pickerStyle(.segmented)
+                Section(settings.t("size")) {
+                    size($settings.width, from: sizeChoices.first?.width ?? 120, to: sizeChoices.last?.width ?? 380)
+                }
             }
-            Section("Punch") {
-                Picker(settings.t("style"), selection: $settings.style) {
-                    ForEach(PunchStyle.allCases) { style in
-                        Text(settings.t(style.rawValue)).tag(style)
-                    }
+            .formStyle(.grouped)
+        }
+    }
+
+    /// Your pointer and your Punch, at the size they will be.
+    private var preview: some View {
+        HStack(spacing: 0) {
+            VStack {
+                Spacer()
+                Image(nsImage: settings.pointer.image(scale: CGFloat(settings.pointerSize)))
+                Spacer()
+                Text(settings.t("pointer")).font(.caption).foregroundColor(.secondary)
+            }
+            .frame(width: 170)
+            Divider()
+            VStack(spacing: 0) {
+                TimelineView(.animation(minimumInterval: 1.0 / 12.0)) { context in
+                    still(at: context.date.timeIntervalSinceReferenceDate)
                 }
-                .pickerStyle(.segmented)
-                Picker(settings.t("size"), selection: $settings.width) {
-                    ForEach(sizeChoices) { choice in
-                        Text(settings.t(choice.key)).tag(choice.width)
-                    }
-                }
-                .pickerStyle(.segmented)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+                Text("Punch").font(.caption).foregroundColor(.secondary)
             }
         }
-        .formStyle(.grouped)
+        .padding(.vertical, 8)
+        .frame(height: 240)
+        .background(Color.gray.opacity(0.12))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, 20)
+    }
+
+    @ViewBuilder
+    private func still(at time: Double) -> some View {
+        let name = (settings.style == .cute ? "c_" : "")
+            + (settings.toy == .off ? "look" : "hug") + "0_\(Int(time * 1.6) % 4)"
+        if let image = frames.image(name) {
+            Image(nsImage: image)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: CGFloat(settings.width), height: CGFloat(settings.width))
+        }
+    }
+
+    private func size(_ value: Binding<Double>, from low: Double, to high: Double) -> some View {
+        Slider(value: value, in: low...high) {
+            EmptyView()
+        } minimumValueLabel: {
+            Image(systemName: "circle.fill").font(.system(size: 6))
+        } maximumValueLabel: {
+            Image(systemName: "circle.fill").font(.system(size: 16))
+        }
+        .labelsHidden()
+    }
+
+    private func face(for style: PunchStyle) -> some View {
+        Button {
+            settings.style = style
+        } label: {
+            VStack(spacing: 6) {
+                if let image = frames.image(style == .cute ? "face_cute" : "face_real") {
+                    Image(nsImage: image).resizable().frame(width: 96, height: 96)
+                }
+                Text(settings.t(style.rawValue))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .background(Color.gray.opacity(0.16))
+            .overlay(RoundedRectangle(cornerRadius: 10)
+                .stroke(settings.style == style ? Color.accentColor : Color.clear, lineWidth: 3))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
     }
 
     private func button(for style: PointerStyle) -> some View {
@@ -167,14 +275,6 @@ struct SettingsView: View {
 
     private var loginBinding: Binding<Bool> {
         Binding(get: { settings.launchAtLogin }, set: { settings.setLaunchAtLogin($0) })
-    }
-
-    private func costume(_ holiday: Holiday) -> Binding<Bool> {
-        Binding(get: { !settings.bareHolidays.contains(holiday.rawValue) },
-                set: { wear in
-                    if wear { settings.bareHolidays.remove(holiday.rawValue) }
-                    else { settings.bareHolidays.insert(holiday.rawValue) }
-                })
     }
 
     var body: some View {
@@ -221,13 +321,6 @@ struct SettingsView: View {
                 Toggle(settings.t("sounds"), isOn: $settings.sounds)
                 Toggle(settings.t("pause"), isOn: $settings.paused)
             }
-            Section(settings.t("holidays")) {
-                Toggle(settings.t("festive"), isOn: $settings.festive)
-                ForEach(Holiday.allCases.filter { $0.applies(language: settings.language) }) { holiday in
-                    Toggle(isOn: costume(holiday)) { Text(settings.t(holiday.key)) }
-                }
-                Text(settings.t("holidayNote")).font(.callout).foregroundColor(.secondary)
-            }
             Section {
                 Toggle(settings.t("startup"), isOn: loginBinding)
                 if let message = settings.loginMessage {
@@ -246,7 +339,7 @@ struct AboutView: View {
     @ObservedObject var settings: AppSettings
 
     private var version: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.13"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.0"
     }
 
     var body: some View {

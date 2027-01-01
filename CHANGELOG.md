@@ -1,5 +1,15 @@
 # Changes
 
+## 3.0
+- Punch has feelings: affection, mood and fullness. Click him to see his face and how he is.
+- Hungry, cross, cheerful or wanting attention, he goes off and acts on it.
+- Smoother walking and new little movements: scratching, yawning, looking around, shaking his fur.
+- Gravity mode: the ground sits a little above the screen's edge, and he climbs the side of the Dock.
+- The Cursor page has a live preview, size sliders and pictures of both styles.
+- A cartoon bucket: its handle lifts as you carry it, and shaking it about spills food.
+- Holidays are a surprise with one switch on the Punch page: a broom, ghosts and bats on Halloween,
+  lanterns and red envelopes for Lunar New Year.
+
 ## 2.13
 - Gravity mode: the bucket and its treats now rest on the bottom, the Dock or windows, and Punch walks and climbs to reach them.
 - A new glossy blue bucket with a white handle.

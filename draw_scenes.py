@@ -3,62 +3,38 @@ import math, random
 from PIL import Image, ImageDraw, ImageFilter
 
 def bucket(out):
-    """A glossy blue plastic bucket with a white handle, heaped with diced vegetables and fruit."""
-    S=4; W=320; im=Image.new('RGBA',(W*S,W*S),(0,0,0,0)); r=random.Random(11)
+    """A cartoon blue bucket full of diced food. The app draws the handle, so it can move."""
+    S=4; W=320; im=Image.new('RGBA',(W*S,W*S),(0,0,0,0)); d=ImageDraw.Draw(im); r=random.Random(11)
     def P(pts): return [(x*S,y*S) for x,y in pts]
     def box(x,y,rx,ry): return [(x-rx)*S,(y-ry)*S,(x+rx)*S,(y+ry)*S]
-    def soft(shape,blur):
-        layer=Image.new('RGBA',im.size,(0,0,0,0)); shape(ImageDraw.Draw(layer))
-        im.alpha_composite(layer.filter(ImageFilter.GaussianBlur(blur*S)))
-    cx,top,base,wt,wb,ry=160,108,240,94,68,27
-    soft(lambda d:d.ellipse(box(cx+6,base+9,wb+16,15),fill=(0,0,0,90)),5)
-    # body: wider at the top, lit from the upper left
-    body=Image.new('L',im.size,0); m=ImageDraw.Draw(body)
-    m.polygon(P([(cx-wt,top),(cx+wt,top),(cx+wb,base),(cx-wb,base)]),fill=255); m.ellipse(box(cx,base,wb,17),fill=255)
-    stops=[(0,(24,92,168)),(.16,(70,160,232)),(.24,(150,208,250)),(.34,(52,142,222)),(.62,(30,112,196)),(.88,(16,76,146)),(1,(34,100,170))]
-    strip=Image.new('RGB',(W*S,1))
-    for x in range(W*S):
-        t=min(max((x/S-(cx-wt))/(2*wt),0),1)
-        for (t0,c0),(t1,c1) in zip(stops,stops[1:]):
-            if t0<=t<=t1:
-                u=(t-t0)/(t1-t0); strip.putpixel((x,0),tuple(int(a+(b-a)*u) for a,b in zip(c0,c1))); break
-    im.paste(strip.resize(im.size),(0,0),body)
-    d=ImageDraw.Draw(im)
-    d.arc(box(cx,base-7,wb+2,16),8,172,fill=(20,84,156),width=3*S)            # moulded ring near the foot
-    d.ellipse(box(cx,top,wt,ry),fill=(18,78,148))                              # the inside
-    d.ellipse(box(cx,top+3,wt-10,ry-6),fill=(12,56,112))
+    cx,top,base,wt,wb,ry=160,122,250,94,68,26
+    ink,blue,light,dark=(22,54,104),(66,152,232),(128,196,250),(44,116,196)
+    d.ellipse(box(cx,base+8,wb+14,12),fill=(0,0,0,55))
+    d.ellipse(box(cx,base,wb+5,20),fill=ink)                                   # outline
+    d.polygon(P([(cx-wt-5,top),(cx+wt+5,top),(cx+wb+5,base),(cx-wb-5,base)]),fill=ink)
+    d.ellipse(box(cx,base,wb,15),fill=blue)
+    d.polygon(P([(cx-wt,top),(cx+wt,top),(cx+wb,base),(cx-wb,base)]),fill=blue)
+    d.polygon(P([(cx-wt+14,top+20),(cx-wt+34,top+24),(cx-wb+28,base+4),(cx-wb+12,base)]),fill=light)
+    d.polygon(P([(cx+wt-30,top+22),(cx+wt,top+4),(cx+wb,base),(cx+wb-24,base+10)]),fill=dark)
+    d.ellipse(box(cx,top,wt+9,ry+8),fill=ink)
+    d.ellipse(box(cx,top,wt+4,ry+3),fill=light)
+    d.ellipse(box(cx,top+2,wt-7,ry-6),fill=(30,82,150))
     def cube(x,y,col):
-        a=r.uniform(0,1.57); s=r.uniform(7,11)
-        q=[(x+math.cos(a+k*1.571)*s,y+math.sin(a+k*1.571)*s*.72) for k in range(4)]
-        low=sorted(q,key=lambda p:-p[1])[:2]
-        d.polygon(P([low[0],low[1],(low[1][0],low[1][1]+s*.55),(low[0][0],low[0][1]+s*.55)]),fill=tuple(int(v*.66) for v in col))
-        d.polygon(P(q),fill=col,outline=tuple(int(v*.82) for v in col),width=S)
-        d.line(P([q[2],q[3]]),fill=tuple(min(255,int(v*1.22)) for v in col),width=S)
-    foods=[(234,116,34),(246,142,42),(248,224,150),(240,206,110),(196,222,118),(226,238,170),(132,134,66),(206,52,46)]
+        a=r.uniform(0,1.57); s=r.uniform(9,13)
+        q=[(x+math.cos(a+k*1.571)*s,y+math.sin(a+k*1.571)*s*.74) for k in range(4)]
+        d.polygon(P(q),fill=col)
+        d.line(P(q+[q[0],q[1]]),fill=tuple(int(v*.55) for v in col),width=int(1.8*S),joint='curve')
+    foods=[(244,128,36),(252,222,120),(176,214,90),(222,60,54),(252,160,56)]
     heap=[]
-    for _ in range(170):
+    for _ in range(80):
         a=r.uniform(0,6.283); t=math.sqrt(r.random())
-        x=cx+math.cos(a)*t*(wt-18); y=top+3+math.sin(a)*t*(ry-9)-(1-t*t)*22
+        x=cx+math.cos(a)*t*(wt-22); y=top+2+math.sin(a)*t*(ry-10)-(1-t*t)*24
         heap.append((y,x,r.choice(foods)))
     for y,x,col in sorted(heap): cube(x,y,col)
-    # the wide rim: its far side was drawn by the opening, the near lip goes over the food
-    d.arc(box(cx,top,wt+3,ry+2),180,360,fill=(92,178,240),width=5*S)
-    d.arc(box(cx,top+2,wt+6,ry+5),0,180,fill=(36,120,204),width=12*S)
-    d.arc(box(cx,top,wt+4,ry+2),0,180,fill=(120,196,248),width=5*S)
-    d.arc(box(cx,top,wt+3,ry+1),100,168,fill=(214,240,255),width=2*S)
-    for x in (cx-wt-1,cx+wt+1): d.ellipse(box(x,top+2,8,7),fill=(36,120,204))
-    # white handle, dropped down in front
-    path=[(cx+(wt+1)*math.cos(math.pi*(1-t/60)), top+4+86*math.sin(math.pi*t/60)**.8) for t in range(61)]
-    soft(lambda l:l.line(P([(x+3,y+6) for x,y in path]),fill=(0,0,0,80),width=7*S,joint='curve'),3)
-    d=ImageDraw.Draw(im)
-    d.line(P(path),fill=(176,188,204),width=8*S,joint='curve')
-    d.line(P([(x,y-1) for x,y in path]),fill=(242,246,250),width=5*S,joint='curve')
-    d.line(P([(x,y-2) for x,y in path[8:30]]),fill=(255,255,255),width=2*S,joint='curve')
-    d.line(P(path[24:37]),fill=(206,214,226),width=11*S,joint='curve')        # grip
-    d.line(P([(x,y-2) for x,y in path[24:37]]),fill=(250,252,255),width=6*S,joint='curve')
+    d.arc(box(cx,top,wt+4,ry+3),8,172,fill=light,width=9*S)                    # near lip
+    d.arc(box(cx,top,wt+9,ry+8),0,180,fill=ink,width=5*S)
     for x in (cx-wt-1,cx+wt+1):
-        d.ellipse(box(x,top+4,9,9),fill=(190,200,214)); d.ellipse(box(x-1,top+3,7,7),fill=(246,249,252))
-        d.ellipse(box(x-1,top+3,2.5,2.5),fill=(170,182,198))
+        d.ellipse(box(x,top+4,11,11),fill=ink); d.ellipse(box(x,top+4,7,7),fill=(240,244,250))
     im.resize((W,W),Image.LANCZOS).save(out/'bucket.png')
 
 def costumes(out):
@@ -117,6 +93,13 @@ def costumes(out):
     d.polygon(P((90,40),(112,38),(128,56),(144,38),(166,40),(152,62),(128,66),(104,62)),fill=(52,28,82))
     E(d,128,60,9,9,(255,208,70))
     save(im,'cape.png')
+    # Lunar New Year: a red collar with a gold coin, pinned at (128, 60)
+    im,d=canvas()
+    d.polygon(P((70,46),(104,40),(128,58),(152,40),(186,46),(166,84),(128,96),(90,84)),fill=(212,34,34))
+    d.line(P((70,46),(104,40),(128,58),(152,40),(186,46)),fill=(250,200,60),width=9*S,joint='curve')
+    d.line(P((90,84),(128,96),(166,84)),fill=(250,200,60),width=7*S,joint='curve')
+    E(d,128,104,22,22,(250,200,60)); E(d,128,104,15,15,(255,226,130)); d.rectangle([122*S,98*S,134*S,110*S],fill=(196,140,30))
+    save(im,'collar.png')
 
 def zoo(out,night):
     """Monkey Mountain: rocks, ropes, trees and a sandy floor."""

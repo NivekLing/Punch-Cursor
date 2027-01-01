@@ -17,7 +17,7 @@ EYE=(34,22,14); AMBER=(150,96,38); WHITE=(252,248,240)
 # the IKEA orangutan
 ORANGE=(178,80,32); CREAM=(228,208,176); PAW=(196,108,76); RING=(232,222,200); SEAM=(112,62,36)
 TOY=True
-STEPS=12                     # frames in one walking cycle
+STEPS=16                     # frames in one walking cycle
 SNACKS=('apple','banana','potato','carrot','cabbage')
 FINDS=('twig','stick')       # things he comes across and plays with
 STYLE='real'
@@ -86,19 +86,24 @@ def punch_head_cute(m,pos,eyes='open',mouth='smile',turn=0,tilt=0,nod=0):
         b((k*13.8,-5,7),(3.6,7,5),(98,78,58),.16)               # dark sideburns
         b((k*14,-10,4),(7,8,8),FUR,.16)                      # cheek fluff
         b((k*6,2,12),(7.8,8,6),FACE)                         # eye area
-        if eyes in('open','wide'):
+        if eyes in('open','wide','sad','angry'):
             r=5.0 if eyes=='wide' else 4.6
             b((k*6,2,16.4),(r,r*.94,1.7),(112,70,56),flat=True)
             b((k*6,1.8,17.3),(r*.86,r*.84,1.4),AMBER,flat=True)
             b((k*6,1.8,18.3),(r*.5,r*.55,.9),EYE,flat=True)
             b((k*6-1.3,3.3,19),.95,WHITE,flat=True)
+            if eyes in('sad','angry'):                        # slanting lid
+                for t in np.linspace(-1,1,9):
+                    slope=-k*t*1.8 if eyes=='sad' else k*t*1.8
+                    b((k*6+t*4.4,5.6+slope,18.6-t*t*.8),1.25,FACE,flat=True)
         else:
             up=1 if eyes=='happy' else -1
             for t in np.linspace(-1,1,13):
                 b((k*6+t*3.8, 1.8+up*(1-t*t)*1.6-up*.8, 18.1-t*t*.5),.75,FUR_D,flat=True)
         lift=1.4 if eyes=='wide' else 0
         for t in np.linspace(0,1,8):                          # soft brow
-            b((k*(1.6+t*8.6), 7.8+lift*(1-t)-t*t*1.4, 16.4-t*3.6),.8,NOSE)
+            mood={'sad':3.0,'angry':-3.4}.get(eyes,0)*(1-t)
+            b((k*(1.6+t*8.6), 7.8+lift*(1-t)-t*t*1.4+mood, 16.4-t*3.6+(1.6 if mood else 0)),1.1 if mood else .8,FUR_D if mood else NOSE,flat=bool(mood))
         b((k*1.2,-6.6,19.3),(.55,.75,.5),FUR_D,flat=True)     # nostrils
     b((0,7.5,11),(4.5,5,6),FACE)
     for t in np.linspace(0,1,6): b((0,3-t*8,15.6+t*1.6),2.5+t*.5,NOSE if t>.6 else FACE)
@@ -108,7 +113,7 @@ def punch_head_cute(m,pos,eyes='open',mouth='smile',turn=0,tilt=0,nod=0):
     elif mouth=='small': b((0,-10.6,19),(1.5,1.4,.9),(118,46,44),flat=True)
     else:
         for t in np.linspace(-1,1,13):
-            wob = math.sin(t*6)*.8 if mouth=='wobble' else t*t*1.0-.4
+            wob = math.sin(t*6)*.8 if mouth=='wobble' else .6-t*t*1.8 if mouth=='frown' else t*t*1.0-.4
             b((t*4.4, -10.2+wob, 19.1-t*t*1.5),.45,(130,70,60),flat=True)
     for dx,h,a in ((-9,17,.8),(-5,19,.4),(-1,20,.1),(3,20,-.25),(7,18,-.6),(10,15,-.9)):
         m.ball(at((dx,h,0)),(1.3,5,1.3),GOLD,R@rz(a),.12)    # wispy baby hair
@@ -598,8 +603,8 @@ def render(m,yaw):
             pink=np.array((212,160,142),float)*(.62+.5*lit_)
             lit=lit*(1-side[...,None])+pink*side[...,None]
             eye=(((y-5)/2.3)**2+((z_-12.6)/2.1)**2<1)&(side>.5)
-            lit[eye]=(66,40,24) if eyes in('open','wide') else (120,78,66)
-            if eyes in('open','wide'):
+            lit[eye]=(66,40,24) if eyes in('open','wide','sad','angry') else (120,78,66)
+            if eyes in('open','wide','sad','angry'):
                 lit[(((y-5.9)/.8)**2+((z_-13.1)/.8)**2<1)&(side>.5)]=(255,246,232)
             # nostril and mouth line, so the muzzle reads from the side
             nostril=(((y+5.6)/1.0)**2+((z_-18.6)/1.5)**2<1)
@@ -660,7 +665,7 @@ def job(item):
     FULL=name.removeprefix('c_').startswith('f_')
     FUR,GOLD,FUR_D=COLOURS[style]
     prop=fn in(piece,snack)
-    GROUND=not(prop or fn in(climb,climb_solo,struggle,struggle_solo)); PITCH=0 if prop else math.radians(24)
+    GROUND=not(prop or fn in(climb,climb_solo,struggle,struggle_solo,broom,panic)); PITCH=0 if prop else math.radians(24)
     img=render(fn(*args),yaw)
     if z is not None: img=zzz(img,z)
     save(img,name)
@@ -723,8 +728,143 @@ def watch(i,toy=True):
 
 def watch_solo(i): return watch(i,False)
 
+def seated(i,toy,eyes,mouth,head=(0,56,4),turn=0,tilt=0,nod=0,bob=0):
+    """Sitting, with the orangutan leaning beside him. Arms are added by the caller."""
+    m=Model(); sit(m,bob,eyes=eyes,mouth=mouth,head=head,turn=turn,tilt=tilt,nod=nod)
+    if toy: plush(m,(34,19,-6),ry(-.5),.72)
+    return m
+
+def knees(m,b=0,left=True,right=True):
+    if left: arm(m,-1,(-6,15,22),(-22,24,14),b)
+    if right: arm(m,1,(6,15,22),(22,24,14),b)
+
+def moodsad(i,toy=True):
+    b=(0,.4,.8,.4)[i]
+    m=seated(i,toy,'sad','frown',head=(0,50+b,9),nod=.16,tilt=(.05,.07,.09,.07)[i],bob=b-1)
+    knees(m,b-2); return m
+
+def moodangry(i,toy=True):
+    b=(0,1.6,0,1.6)[i]
+    m=seated(i,toy,'angry','frown',head=(0,55,5),turn=(.34,.38,-.34,-.38)[i],nod=.05,bob=b)
+    for d in (-1,1): arm(m,d,(-d*11,28+b+d*2,27),(d*27,28,15),b)          # arms folded
+    return m
+
+def moodhappy(i,toy=True):
+    hop=(0,9,14,7)[i]
+    m=seated(i,toy,'happy','open' if i%2 else 'smile',head=(0,56,4),tilt=(-.12,0,.12,0)[i],nod=-.08)
+    if i%2:
+        for d in (-1,1): arm(m,d,(d*29,66,12),(d*30,40,10))
+    else:
+        for d in (-1,1): arm(m,d,(d*17,38,25),(d*29,29,12))
+    m.parts=[(c+np.array((0,hop,0)),*rest) for c,*rest in m.parts]
+    m.tex={k:(p+np.array((0,hop,0)),*rest) for k,(p,*rest) in m.tex.items()}
+    return m
+
+def smile(i,toy=True):
+    m=seated(i,toy,'happy','open' if i in(1,2) else 'smile',tilt=(-.1,-.18,-.1,-.02)[i],bob=(0,1,1.5,.5)[i])
+    for d in (-1,1): arm(m,d,(d*10,34,25),(d*27,28,13))
+    return m
+
+def belly(i,toy=True):
+    """On his back, paws waving, asking to be noticed."""
+    m=Model(); s=(0,1,0,-1)[i]
+    if toy: plush(m,(22,14,-24),ry(-.15)@rz(-1.45),.7,False)
+    m.ball((2,11,0),(24,11,17),FUR,fur=.16)
+    m.ball((6,21,0),(18,14,14),FUR,fur=.16)
+    m.ball((6,26,4),(14,12,12),BELLY,fur=.07)
+    punch_head(m,(-27,22,7),'happy' if i%2 else 'open','open' if i%2 else 'smile',tilt=.62+s*.12,nod=-.3)
+    for d,(x,z) in enumerate(((30,13),(32,-5))):
+        up=8+(s if d else -s)*6
+        m.limb((17,14,z*.4),(30,34,z*.8),(28+s*3*(1 if d else -1),30+up,z),5,FUR,fur=.14)
+        m.ball((28+s*3*(1 if d else -1),31+up,z),(4,5,4),HAND)
+    m.limb((-10,18,11),(-12,44,22),(-8+s*4,42-s*6,19),4,FUR,HAND,4.4,.11)
+    m.limb((-2,22,13),(4,48,20),(6-s*4,44+s*6,18),4,FUR,HAND,4.4,.11)
+    tail(m,(25,6,-10))
+    return m
+
+def scratch(i,toy=True):
+    s=(0,1,0,1,0,1,0,1)[i]
+    m=seated(i,toy,'closed' if 1<i<7 else 'open','small' if 1<i<7 else 'smile',tilt=.22+s*.03,head=(-2,55,4))
+    knees(m,0,left=False)
+    arm(m,-1,(-23-s*2,57+s*6,14),(-36,38,10))
+    return m
+
+def yawn(i,toy=True):
+    open_=(0,1,2,3,3,2,1,0)[i]
+    m=seated(i,toy,'closed' if open_>1 else 'open',('smile','small','open','open')[open_],
+             head=(0,55+open_*.8,4),nod=-open_*.07,bob=open_*.5)
+    if open_<2: knees(m)
+    else:
+        for d in (-1,1): arm(m,d,(d*(24+open_*3),48+open_*7,8),(d*30,34,8))
+    return m
+
+def peek(i,toy=True):
+    """Looks one way and the other, ears pricked."""
+    turn=(0,.35,.7,.45,0,-.45,-.7,-.3)[i]
+    m=seated(i,toy,'wide' if i in(2,6) else 'open','small' if i in(2,6) else 'smile',
+             head=(turn*5,57,5),turn=turn,tilt=turn*.12)
+    knees(m); return m
+
+def shake(i,toy=True):
+    s=(0,1,-1,1,-1,1,-1,0)[i]
+    m=seated(i,toy,'closed' if s else 'open','smile',head=(s*3,55,4),tilt=s*.2,turn=s*.16,bob=abs(s))
+    knees(m); return m
+
+STRAW=(196,152,66); WOOD=(124,82,44)
+def broom_stick(m,y,tilt=0):
+    for t in np.linspace(-1,1,70): m.ball((0,y+tilt*t,t*46),2.4,WOOD,fur=.05)
+    for k in range(-3,4):
+        for h in (-1,0,1):
+            m.limb((0,y-tilt,-44),(k*2.6,y-tilt+h*3,-56),(k*4.4,y-tilt+h*6-2,-70),1.7,STRAW,fur=.18)
+    m.ball((0,y-tilt,-45),(4.4,4.4,2.6),(150,52,40))
+
+def broom(i,toy=True):
+    """Astride a broom, leaning into the wind."""
+    m=Model(); b=(0,2,3,1)[i]; flap=(0,1,0,-1)[i]
+    broom_stick(m,28+b,2)
+    m.ball((0,41+b,-6),(14.5,17,14),FUR,rx(.35),.17)
+    m.ball((0,40+b,4),(9,13,7),BELLY,rx(.35),.12)
+    for d in (-1,1):
+        foot=(d*15,11+b+d*flap*2,3-flap*3)
+        m.limb((d*8,31+b,-7),(d*18,25+b,9),foot,5.4,FUR,fur=.16)
+        m.ball((foot[0],foot[1],foot[2]+4),(4.2,2.8,7),HAND)
+        m.limb((d*10,49+b,0),(d*17,35+b,15),(d*3,31+b,25),3.8,FUR,HAND,4.4,.11)
+    m.limb((0,32+b,-18),(flap*5,40+b,-32),(flap*8,52+b,-34),3.2,FUR,fur=.14)
+    punch_head(m,(0,64+b,11),'happy' if i in(1,2) else 'open','open' if i in(1,2) else 'smile',0,flap*.05,-.06)
+    if toy: plush(m,(0,45+b,-28),rz(flap*.12),.56)
+    return m
+
+def panic(i,toy=True):
+    """Going much too fast: hanging on underneath, and very nearly not."""
+    m=Model(); s=(0,1,0,-1)[i]; slip=i==2
+    broom_stick(m,66,(3,5,2,-2)[i])
+    m.ball((s*6,27,-2),(14,17,13),FUR,rz(s*.22),.2)
+    m.ball((s*6,27,8),(8.5,12,7),BELLY,rz(s*.22),.14)
+    punch_head(m,(s*4,48,9),'wide','open',s*.12,s*.22+(.25 if slip else 0),-.16)
+    m.limb((8+s*4,36,0),(17,52,10),(4,67,10),3.8,FUR,HAND,4.6,.16)
+    if slip: m.limb((-8+s*4,36,2),(-30,46,12),(-36,62,12),3.8,FUR,HAND,4.6,.16)
+    else: m.limb((-8+s*4,36,0),(-17,52,14),(-4,67,18),3.8,FUR,HAND,4.6,.16)
+    for d in (-1,1):
+        kick=d*(1 if i%2 else -1)
+        foot=(d*(18+kick*5)+s*12,7+kick*8,-4-kick*8)
+        m.limb((d*7+s*8,18,-3),(d*22+s*9,16,6),foot,5.2,FUR,fur=.2)
+        m.ball(foot,(4.4,3,6),HAND)
+    if toy: plush(m,(s*-3,62,-30),rx(-.7)@rz(s*.4),.54)
+    return m
+
+MOODS=('moodsad','moodangry','moodhappy','smile','belly')
+IDLES=('scratch','yawn','peek','shake')
+
 def jobs():
     out=[]
+    for name in MOODS+IDLES:
+        fn=globals()[name]
+        for i in range(4 if name in MOODS else 8):
+            out+=[(f'{name}_{i}',fn,(i,),0,True,None),(f'{name}solo_{i}',fn,(i,False),0,False,None)]
+    for d in range(8):
+        for i in range(4):
+            for name,fn in (('broom',broom),('panic',panic)):
+                out+=[(f'{name}{d}_{i}',fn,(i,),d*math.pi/4,True,None),(f'{name}solo{d}_{i}',fn,(i,False),d*math.pi/4,False,None)]
     for d in range(8):
         yaw=d*math.pi/4
         for i in range(STEPS):

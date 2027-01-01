@@ -36,3 +36,10 @@ if __name__=='__main__':
         if found: table[item[0]]=found
     with open('anchors.json','w') as out: json.dump(table,out,separators=(',',':'))
     print(len(table),'anchors')
+    # a still of each face, for choosing the style
+    from PIL import Image
+    for style,prefix in (('real',''),('cute','c_')):
+        x,y,_,nx,ny,_ = table[prefix+'look0_0']
+        cx,cy=(x+nx)/2,(y+ny)/2
+        im=Image.open(F.OUT/f'{prefix}look0_0.png').convert('RGBA'); w=im.width; half=.15
+        im.crop((round((cx-half)*w),round((cy-half)*w),round((cx+half)*w),round((cy+half)*w))).resize((192,192),Image.LANCZOS).save(F.OUT/f'face_{style}.png')
