@@ -35,7 +35,7 @@ if [ -n "${CI:-}" ]; then
 else
   compile "$BIN"
 fi
-cp Frames/*.png "$APP/Contents/Resources/"
+cp Frames/*.png anchors.json "$APP/Contents/Resources/"
 
 # App icon (the logo)
 ICONS="$(mktemp -d)/Punch.iconset"

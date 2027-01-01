@@ -113,7 +113,10 @@ def punch_head_cute(m,pos,eyes='open',mouth='smile',turn=0,tilt=0,nod=0):
     for dx,h,a in ((-9,17,.8),(-5,19,.4),(-1,20,.1),(3,20,-.25),(7,18,-.6),(10,15,-.9)):
         m.ball(at((dx,h,0)),(1.3,5,1.3),GOLD,R@rz(a),.12)    # wispy baby hair
 
+HEADS=[]          # where each head was put, so the app can set a holiday hat on it
+
 def punch_head(*args,**kw):
+    HEADS.append((args,kw))
     (punch_head_cute if STYLE=='cute' else punch_head_real)(*args,**kw)
 
 def plush_face(m,c,R,k=1.0):
@@ -705,6 +708,21 @@ def piece(kind):
         for d in (-3.4,0,3.4): m.ball((d,30.5,1),(1.7,3,2),PAW)
     return m
 
+def watch(i,toy=True):
+    """Sitting with his head tipped back, watching the fireworks."""
+    m=Model(); b=(0,1,1.8,1)[i%4]
+    sit(m,b,eyes=('open','wide','happy','wide')[i%4],mouth=('small','open','open','smile')[i%4],
+        head=(0,58,2),nod=-.36,tilt=(0,.06,0,-.06)[i%4])
+    if i%4==2:
+        for d in (-1,1): arm(m,d,(d*31,68,10),(d*29,43,11),b)
+        if toy: plush(m,(33,19,-4),ry(-.5),.74)
+    else:
+        arm(m,-1,(-6,15,22),(-22,24,14),b); arm(m,1,(6,15,22),(22,24,14),b)
+        if toy: plush(m,(33,19,-4),ry(-.5),.74)
+    return m
+
+def watch_solo(i): return watch(i,False)
+
 def jobs():
     out=[]
     for d in range(8):
@@ -732,6 +750,7 @@ def jobs():
         for name,fn,fs in (('scared',scared,scared_solo),('groom',groom,groom_solo)):
             out+=[(f'{name}_{i}',fn,(i,),0,True,None),(f'{name}solo_{i}',fs,(i,),0,False,None)]
         out+=[(f'sleep_{i}',sleep,(i,),0,True,i),(f'sleepsolo_{i}',sleep_solo,(i,),0,False,i)]
+        out+=[(f'watch_{i}',watch,(i,),0,True,None),(f'watchsolo_{i}',watch_solo,(i,),0,False,None)]
         out+=[(f'wake_{i}',wake,(i,),0,True,None),(f'wakesolo_{i}',wake,(i,),0,False,None)]
     out+=[('blink_0',lambda_blink,(),0,True,None),('blinksolo_0',lambda_blink_solo,(),0,False,None)]
     # the same walking, sitting and eating again with a full tummy

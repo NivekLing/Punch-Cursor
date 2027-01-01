@@ -21,12 +21,35 @@ func makeOverlay(_ content: NSView, level: Int, clickThrough: Bool) -> OverlayPa
     return panel
 }
 
+/// A hat or a cape, pinned to a point of Punch's picture.
+struct Prop {
+    let image: NSImage
+    let at: NSPoint            // where it is pinned, in the view
+    let size: NSSize
+    let pin: NSPoint           // the pinned point of the prop: from its left and from its top, 0-1
+    let roll: CGFloat          // degrees, anticlockwise
+
+    func draw() {
+        NSGraphicsContext.saveGraphicsState()
+        let turn = NSAffineTransform()
+        turn.translateX(by: at.x, yBy: at.y)
+        turn.rotate(byDegrees: roll)
+        turn.concat()
+        image.draw(in: NSRect(x: -pin.x * size.width, y: -(1 - pin.y) * size.height,
+                              width: size.width, height: size.height),
+                   from: .zero, operation: .sourceOver, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+    }
+}
+
 /// Punch's picture, which can lean or swing around a point above its centre.
 final class PunchView: NSView {
     var image: NSImage?
     var side: CGFloat = 220        // width of the picture on screen
     var angle: CGFloat = 0         // degrees, anticlockwise
     var pivot: CGFloat = 0         // how far above the centre he swings from
+    var under: [Prop] = []         // worn behind him
+    var over: [Prop] = []          // worn in front
 
     override func draw(_ dirtyRect: NSRect) {
         NSColor.clear.set()
@@ -39,8 +62,10 @@ final class PunchView: NSView {
         turn.rotate(byDegrees: angle)
         turn.translateX(by: -centre.x, yBy: -(centre.y + pivot))
         turn.concat()
+        for prop in under { prop.draw() }
         image?.draw(in: NSRect(x: centre.x - side / 2, y: centre.y - side / 2, width: side, height: side),
                     from: .zero, operation: .sourceOver, fraction: 1)
+        for prop in over { prop.draw() }
         NSGraphicsContext.restoreGraphicsState()
     }
 }
@@ -84,7 +109,7 @@ final class HitView: NSView {
         guard let image = image else { return }
         // The bucket sits in the middle of its picture.
         let w = image.size.width, h = image.size.height
-        image.draw(in: bounds, from: NSRect(x: w * 0.23, y: h * 0.16, width: w * 0.54, height: h * 0.54),
+        image.draw(in: bounds, from: NSRect(x: w * 0.15, y: h * 0.15, width: w * 0.7, height: h * 0.7),
                    operation: .sourceOver, fraction: 1)
     }
 }
@@ -308,7 +333,7 @@ enum Art {
         for suffix in ["", "solo"] {
             list.append("blink\(suffix)_0")
             list += (0..<3).map { "tap\(suffix)_\($0)" }
-            for pose in ["scared", "groom", "sleep", "wake"] {
+            for pose in ["scared", "groom", "sleep", "wake", "watch"] {
                 list += (0..<4).map { "\(pose)\(suffix)_\($0)" }
             }
             for pose in ["climb", "struggle", "cheer", "wave", "chew", "swing"] + snacks.map({ "eat" + $0 }) {
@@ -339,6 +364,12 @@ enum Art {
 /// Loads pictures when first needed and lets old ones go, to keep memory low.
 final class Frames {
     private let cache = NSCache<NSString, NSImage>()
+    /// For each picture: where a hat sits (x, y, tilt), where a cape hangs (x, y), and whether he faces away.
+    lazy var anchors: [String: [Double]] = {
+        guard let url = Bundle.main.url(forResource: "anchors", withExtension: "json"),
+              let data = try? Data(contentsOf: url) else { return [:] }
+        return (try? JSONDecoder().decode([String: [Double]].self, from: data)) ?? [:]
+    }()
     init() { cache.countLimit = 260 }
 
     var complete: Bool {

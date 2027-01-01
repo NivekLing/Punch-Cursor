@@ -70,6 +70,7 @@ private func openedAtLogin(_ settings: AppSettings) -> Bool {
     private let frames = Frames()
     private var stage: Stage?
     private var mainWindow: NSWindow?
+    private var updateWindow: NSWindow?
     private var statusItem: NSStatusItem!
     private var appearanceWatch: AnyCancellable?
     private var goodbyeDone = false
@@ -97,6 +98,9 @@ private func openedAtLogin(_ settings: AppSettings) -> Bool {
 
         buildStatusItem()
         if !quietStart { showWindow(tab: .guide) }
+
+        Updater.shared.present = { [weak self] in self?.showUpdateWindow() }
+        if settings.autoCheck { Task { await Updater.shared.checkAtLaunch() } }
     }
 
     /// Opening the app again from Applications brings the window back.
@@ -115,6 +119,7 @@ private func openedAtLogin(_ settings: AppSettings) -> Bool {
         guard let punch = stage, !goodbyeDone, !shuttingDown, reason == nil,
               !settings.paused, !punch.leaving else { return .terminateNow }
         mainWindow?.close()
+        updateWindow?.close()
         punch.goodbye { [weak self] in
             self?.goodbyeDone = true
             NSApp.terminate(nil)
@@ -143,6 +148,20 @@ private func openedAtLogin(_ settings: AppSettings) -> Bool {
         }
         NSApp.activate(ignoringOtherApps: true)
         mainWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    private func showUpdateWindow() {
+        if updateWindow == nil {
+            let view = UpdateView(settings: settings, close: { [weak self] in self?.updateWindow?.close() })
+            let created = NSWindow(contentViewController: NSHostingController(rootView: view))
+            created.title = "Punch Cursor"
+            created.styleMask = [.titled, .closable]
+            created.isReleasedWhenClosed = false
+            created.center()
+            updateWindow = created
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        updateWindow?.makeKeyAndOrderFront(nil)
     }
 
     /// The login setting may have been changed in System Settings meanwhile.

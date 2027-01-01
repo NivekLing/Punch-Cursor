@@ -77,6 +77,10 @@ final class AppSettings: ObservableObject {
     @Published var bucket: Bool { didSet { store.set(bucket, forKey: "bucket") } }
     @Published var wallpaper: Bool { didSet { store.set(wallpaper, forKey: "wallpaperClimb") } }
     @Published var gravity: Bool { didSet { store.set(gravity, forKey: "gravity") } }
+    @Published var autoCheck: Bool { didSet { store.set(autoCheck, forKey: "autoCheck") } }
+    @Published var festive: Bool { didSet { store.set(festive, forKey: "festive") } }
+    /// Holidays whose costume is switched off.
+    @Published var bareHolidays: Set<String> { didSet { store.set(Array(bareHolidays), forKey: "bareHolidays") } }
     var bucketX: Double { didSet { store.set(bucketX, forKey: "bucketX") } }
     var bucketY: Double { didSet { store.set(bucketY, forKey: "bucketY") } }
     @Published var outOfWay: Bool { didSet { store.set(outOfWay, forKey: "outOfWay") } }
@@ -106,6 +110,9 @@ final class AppSettings: ObservableObject {
         bucketX = store.object(forKey: "bucketX") as? Double ?? -100_000
         bucketY = store.object(forKey: "bucketY") as? Double ?? -100_000
         sounds = store.bool(forKey: "sounds")
+        autoCheck = store.object(forKey: "autoCheck") as? Bool ?? true
+        festive = store.object(forKey: "festive") as? Bool ?? true
+        bareHolidays = Set(store.stringArray(forKey: "bareHolidays") ?? [])
         outOfWay = store.object(forKey: "outOfWay") as? Bool ?? true
         refreshLoginState()
     }

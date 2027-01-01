@@ -169,6 +169,14 @@ struct SettingsView: View {
         Binding(get: { settings.launchAtLogin }, set: { settings.setLaunchAtLogin($0) })
     }
 
+    private func costume(_ holiday: Holiday) -> Binding<Bool> {
+        Binding(get: { !settings.bareHolidays.contains(holiday.rawValue) },
+                set: { wear in
+                    if wear { settings.bareHolidays.remove(holiday.rawValue) }
+                    else { settings.bareHolidays.insert(holiday.rawValue) }
+                })
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             form
@@ -213,6 +221,13 @@ struct SettingsView: View {
                 Toggle(settings.t("sounds"), isOn: $settings.sounds)
                 Toggle(settings.t("pause"), isOn: $settings.paused)
             }
+            Section(settings.t("holidays")) {
+                Toggle(settings.t("festive"), isOn: $settings.festive)
+                ForEach(Holiday.allCases.filter { $0.applies(language: settings.language) }) { holiday in
+                    Toggle(isOn: costume(holiday)) { Text(settings.t(holiday.key)) }
+                }
+                Text(settings.t("holidayNote")).font(.callout).foregroundColor(.secondary)
+            }
             Section {
                 Toggle(settings.t("startup"), isOn: loginBinding)
                 if let message = settings.loginMessage {
@@ -231,7 +246,7 @@ struct AboutView: View {
     @ObservedObject var settings: AppSettings
 
     private var version: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.12"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.13"
     }
 
     var body: some View {

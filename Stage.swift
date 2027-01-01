@@ -39,12 +39,12 @@ final class Stage: NSObject {
     private struct Food {
         let id: Int
         let kind: String
-        let from: NSPoint
-        let to: NSPoint          // where it comes to rest
+        var from: NSPoint
+        var to: NSPoint          // where it comes to rest
         var at: NSPoint
         var t: CGFloat = 0       // 0-1 the throw, then a small bounce until 1.35
         let time: CGFloat
-        let arc: CGFloat
+        var arc: CGFloat
         let scale: CGFloat       // farther away is smaller
         let spin: CGFloat
         var landed = false
@@ -156,6 +156,20 @@ final class Stage: NSObject {
     private var stuffedUntil = 0.0             // lying belly up
     private var full: Bool { meals > 5 }
     private var bucketGrip = NSPoint.zero
+    private var bucketFall: CGFloat = 0
+
+    // Gravity: what can be stood on, per screen, and Punch's way to a treat
+    private var grounds: [String: (until: Double, ledges: [Ledge])] = [:]
+    private var climbingTo: CGFloat? = nil
+    private var nextSettle = 0.0
+
+    // Holidays
+    private var holiday: Holiday? = nil
+    private var nextHolidayCheck = 0.0
+    private var nextCelebration = ProcessInfo.processInfo.systemUptime + 15
+    private var watchUntil = 0.0
+    private let fireworks = FireworksView()
+    private lazy var fireworksWindow: OverlayPanel = makeOverlay(fireworks, level: Self.cursorLevel - 2, clickThrough: true)
 
     // Leaving
     private(set) var leaving = false
@@ -269,6 +283,7 @@ final class Stage: NSObject {
                 wasPaused = true
                 for panel in [window, tipWindow, toyWindow, hitWindow, bucketWindow, findWindow] { panel.orderOut(nil) }
                 for food in foods { food.panel.orderOut(nil) }
+                fireworksWindow.orderOut(nil)
                 cursor.restore()
             }
             return
@@ -291,6 +306,11 @@ final class Stage: NSObject {
 
         updatePointer(mouse)
         updateToy(at: now, dt: dt, mouse: mouse)
+        if now > nextHolidayCheck {
+            holiday = Holiday.today(language: settings.language)
+            nextHolidayCheck = now + 30
+        }
+        settleFood(now)
         updateFood(dt)
         digest(now)
 
@@ -314,8 +334,9 @@ final class Stage: NSObject {
         }
         show(name)
         updateHit()
-        updateBucket()
+        updateBucket(dt)
         updateFind()
+        updateFireworks(now, dt)
 
         if leaving && now > deadline { finish() }
     }
@@ -333,7 +354,9 @@ final class Stage: NSObject {
 
         let plump = full && (["drag", "hug", "look", "eat", "blink"].contains(where: { name.hasPrefix($0) })
             || (name.hasPrefix("solo") && !name.hasPrefix("solopoint")))
-        view.image = frames.image((settings.style == .cute ? "c_" : "") + (plump ? "f_" : "") + name)
+        let picture = (settings.style == .cute ? "c_" : "") + (plump ? "f_" : "") + name
+        view.image = frames.image(picture)
+        dress(picture, pose: name)
         view.side = width
         view.angle = angle
         view.pivot = scene == .held ? width * 0.17 : 0
@@ -670,6 +693,8 @@ final class Stage: NSObject {
             comeAcross(now, on: screen)
         }
 
+        if let picture = celebrate(now, busy: busy || toyDragged) { return picture }
+
         // Where he wants to be. Nil means wherever he likes.
         var goal: NSPoint? = nil
         var forSnack = false
@@ -694,6 +719,33 @@ final class Stage: NSObject {
             goal = World.spot(beside: whole, near: wanted, width: width, screen: area)
             escaping = true
         }
+
+        // With gravity on he gets to treats along the ground and up walls, never through the air.
+        if settings.gravity && blocked.isEmpty && !chasing && (meal != nil || find != nil) {
+            var spot = NSPoint.zero
+            if let food = meal {
+                spot = NSPoint(x: food.to.x, y: food.to.y - width * 0.044 * food.scale)
+            } else if let thing = find {
+                spot = thing.at
+            }
+            support = nil
+            dropTo = nil
+            plan = .rest(until: 0)
+            fallX = 0
+            if let picture = trek(to: spot, now, dt, on: screen) { return picture }
+            if let food = meal, food.landed {
+                eat(food, at: now)
+            } else if meal == nil, let thing = find {
+                playing = thing.kind
+                playUntil = now + Double.random(in: 11...19)
+                playSpot = nil
+                find = nil
+            }
+            facing = 0
+            velocity = 0
+            return sitting(now)
+        }
+        climbingTo = nil
 
         if let goal = goal {
             support = nil
@@ -768,7 +820,7 @@ final class Stage: NSObject {
     /// A shoot to chew or a stick to play with turns up somewhere nearby.
     private func comeAcross(_ now: Double, on screen: NSScreen) {
         var spot = nearby(on: screen)
-        if settings.gravity { spot.y = World.floorY(at: spot.x, on: screen) + feet }
+        if settings.gravity { spot.y = groundY(at: spot.x, below: spot.y - feet, on: screen) + feet }
         let kind = Double.random(in: 0..<1) < 0.6 ? "twig" : "stick"
         find = Find(kind: kind, at: NSPoint(x: spot.x, y: spot.y - feet))
         findView.image = frames.image("snack_" + kind)
@@ -1120,15 +1172,200 @@ final class Stage: NSObject {
 
     // MARK: - Snacks
 
-    private func updateBucket() {
+    private func updateBucket(_ dt: CGFloat) {
         if settings.bucket && !leaving {
             if !bucketWindow.isVisible {
                 placeBucket()
                 bucketWindow.orderFrontRegardless()
             }
+            if settings.gravity && !bucketView.dragging { dropBucket(dt) } else { bucketFall = 0 }
         } else {
             bucketWindow.orderOut(nil)
         }
+    }
+
+    /// The bucket falls until it stands on the bottom, the Dock or a window.
+    private func dropBucket(_ dt: CGFloat) {
+        var origin = bucketWindow.frame.origin
+        let side = bucketWindow.frame.height
+        let margin = side * 0.067                       // empty space under the bucket in its picture
+        guard let screen = World.screen(at: NSPoint(x: bucketWindow.frame.midX, y: bucketWindow.frame.midY)) else { return }
+        var bottom = origin.y + margin
+        // Let go a little below a ledge's edge and it still lands on it.
+        let floor = groundY(at: bucketWindow.frame.midX, below: bottom + side * 0.25, on: screen)
+        if bottom > floor + 0.5 {
+            bucketFall -= 1600 * dt
+            bottom = max(floor, bottom + bucketFall * dt)
+        } else if bottom < floor - 0.5 {
+            bottom = floor
+        } else {
+            return
+        }
+        origin.y = bottom - margin
+        bucketWindow.setFrameOrigin(origin)
+        if bottom <= floor + 0.5 {
+            bucketFall = 0
+            settings.bucketX = Double(origin.x)
+            settings.bucketY = Double(origin.y)
+        }
+    }
+
+    // MARK: - Gravity
+
+    /// The highest thing at `x` that is no higher than `limit`: a window, the Dock or the bottom.
+    private func groundY(at x: CGFloat, below limit: CGFloat, on screen: NSScreen) -> CGFloat {
+        let key = NSStringFromRect(screen.frame)
+        let now = clock
+        var known = grounds[key]?.ledges ?? []
+        if now > (grounds[key]?.until ?? 0) {
+            known = World.ledges(on: screen, room: width * 0.45, wallpaper: false)
+            grounds[key] = (now + 0.3, known)
+        }
+        var best = World.floorY(at: x, on: screen)
+        for ledge in known where x >= ledge.x0 - 8 && x <= ledge.x1 + 8 && ledge.y <= limit + 1 {
+            best = max(best, ledge.y)
+        }
+        return best
+    }
+
+    /// One step toward something standing at `spot`. Nil once he is there.
+    private func trek(to spot: NSPoint, _ now: Double, _ dt: CGFloat, on screen: NSScreen) -> String? {
+        func climbing() -> String {
+            facing = 4
+            lastStep = now
+            gait += 1.3 * Double(dt)
+            return "climb\(solo)_\(Int(gait * 8) % 8)"
+        }
+        if let top = climbingTo {
+            if abs(top - spot.y) > 20 {
+                climbingTo = nil                       // what he was climbing to has moved
+            } else {
+                position.y += 110 * dt
+                if position.y - feet >= top {
+                    position.y = top + feet
+                    climbingTo = nil
+                    facing = 0
+                }
+                return climbing()
+            }
+        }
+        let foot = position.y - feet
+        let ground = groundY(at: position.x, below: foot + 6, on: screen)
+        if foot - ground > 4 {                         // nothing under him: he falls
+            fallY -= 1600 * dt
+            position.y = max(ground + feet, position.y + fallY * dt)
+            facing = 0
+            velocity = 0
+            if abs(fallY) > 220 { return "struggle\(solo)_\(Int(now * 10) % 8)" }
+            return "\(toyHeld ? "hug" : "look")0_0"
+        }
+        fallY = 0
+        position.y = ground + feet
+        let gap = spot.x - position.x
+        if abs(gap) > width * 0.1 {
+            velocity = full ? 100 : 320
+            position.x += (gap > 0 ? 1 : -1) * min(abs(gap), velocity * dt)
+            lastStep = now
+            turn(toward: gap > 0 ? 2 : 6, at: now)
+            return stride(now, dt, speed: velocity, running: false)
+        }
+        if spot.y - ground > 12 {                      // it is up there: climb
+            climbingTo = spot.y
+            return climbing()
+        }
+        if ground - spot.y > 12 {                      // it is down there: hop off
+            position.y -= 14
+            fallY = -60
+            return "struggle\(solo)_0"
+        }
+        return nil
+    }
+
+    /// If what a treat lies on closes or moves, it falls to whatever is below.
+    private func settleFood(_ now: Double) {
+        guard settings.gravity, now > nextSettle else { return }
+        nextSettle = now + 0.3
+        for i in foods.indices where foods[i].landed {
+            var food = foods[i]
+            let offset = width * 0.044 * food.scale
+            guard let screen = World.screen(at: food.to) else { continue }
+            let floor = groundY(at: food.to.x, below: food.to.y - offset + 12, on: screen) + offset
+            if abs(food.to.y - floor) > 3 {
+                food.from = food.at
+                food.to = NSPoint(x: food.to.x, y: floor)
+                food.arc = 0
+                food.t = 0
+                food.landed = false
+                foods[i] = food
+            }
+        }
+    }
+
+    // MARK: - Holidays
+
+    /// A hat, and on Halloween a cape, for the picture about to be shown.
+    private func dress(_ picture: String, pose: String) {
+        view.under = []
+        view.over = []
+        guard let today = holiday, !settings.bareHolidays.contains(today.rawValue),
+              let anchor = frames.anchors[picture], anchor.count == 6,
+              let hat = frames.image(today.hat) else { return }
+        let corner = width * 0.3                       // the window is 1.6 widths across
+        func spot(_ x: Double, _ y: Double) -> NSPoint {
+            NSPoint(x: corner + CGFloat(x) * width, y: corner + CGFloat(1 - y) * width)
+        }
+        view.over.append(Prop(image: hat, at: spot(anchor[0], anchor[1]),
+                              size: NSSize(width: width * 0.36, height: width * 0.36),
+                              pin: NSPoint(x: 0.5, y: 196.0 / 256), roll: CGFloat(anchor[2])))
+        let lying = pose.hasPrefix("sleep") || pose.hasPrefix("stuffed")
+        if today == .halloween && !lying, let cape = frames.image("cape") {
+            let prop = Prop(image: cape, at: spot(anchor[3], anchor[4]),
+                            size: NSSize(width: width * 0.46, height: width * 0.32),
+                            pin: NSPoint(x: 0.5, y: 40.0 / 256), roll: 0)
+            if anchor[5] > 0 { view.over.insert(prop, at: 0) } else { view.under.append(prop) }
+        }
+    }
+
+    /// Now and then on a holiday: he watches fireworks, or cheers.
+    private func celebrate(_ now: Double, busy: Bool) -> String? {
+        guard settings.festive, let today = holiday, !busy,
+              find == nil, !menus.contains(where: { $0.intersects(body(position)) }) else {
+            watchUntil = 0
+            return nil
+        }
+        // Not in mid-air when gravity is on.
+        if roaming && settings.gravity && support == nil {
+            watchUntil = 0
+            return nil
+        }
+        if roaming && dropTo != nil { return nil }
+        if case .climb = plan { return nil }
+        if now > nextCelebration && (!following || now - lastPointerMove > 3) {
+            nextCelebration = now + Double.random(in: 60...150)
+            if today.hasFireworks {
+                watchUntil = now + 9
+            } else {
+                cheerUntil = now + 2.5
+            }
+        }
+        guard now < watchUntil else { return nil }
+        facing = 0
+        velocity = 0
+        idleSince = now
+        return "watch\(solo)_\(Int(now * 3) % 4)"
+    }
+
+    private func updateFireworks(_ now: Double, _ dt: CGFloat) {
+        let showing = now < watchUntil && scene == .living
+        if showing && !fireworksWindow.isVisible {
+            let size = NSSize(width: width * 3, height: width * 2)
+            fireworksWindow.setFrame(NSRect(x: position.x - size.width / 2, y: position.y + width * 0.15,
+                                            width: size.width, height: size.height), display: false)
+            fireworksWindow.orderFrontRegardless()
+        }
+        guard fireworksWindow.isVisible else { return }
+        fireworks.step(dt, launching: showing)
+        if !showing && fireworks.isEmpty { fireworksWindow.orderOut(nil) }
     }
 
     /// One treat per tap. With fifteen out, the oldest one left vanishes to make room.
@@ -1144,12 +1381,16 @@ final class Stage: NSObject {
         // Higher up is farther back, lower is nearer to you.
         let ground = box.minY + width * 0.06
         let y = ground + CGFloat.random(in: -0.2...0.6) * width
-        let to = NSPoint(
+        var to = NSPoint(
             x: min(max(x, screen.frame.minX + width * 0.2), screen.frame.maxX - width * 0.2),
             y: min(max(y, screen.frame.minY + width * 0.06), screen.visibleFrame.maxY - width * 0.4))
+        var scale = min(max(1 - (to.y - ground) / width * 0.55, 0.65), 1.15)
+        if settings.gravity {                           // it lands on the bottom or a ledge
+            scale = 1
+            to.y = groundY(at: to.x, below: box.minY + width * 0.2, on: screen) + width * 0.044
+        }
         toss(kind, from: NSPoint(x: box.midX, y: box.maxY), to: to,
-             scale: min(max(1 - (to.y - ground) / width * 0.55, 0.65), 1.15),
-             arc: width * CGFloat.random(in: 0.3...0.9))
+             scale: scale, arc: width * CGFloat.random(in: 0.3...0.9))
     }
 
     /// From the menu: a treat drops in beside him.
@@ -1159,8 +1400,11 @@ final class Stage: NSObject {
         let toward: CGFloat = position.x < area.midX ? 1 : -1
         let x = position.x + toward * CGFloat.random(in: 0.5...1.0) * width
         let y = max(position.y - feet + CGFloat.random(in: -0.1...0.2) * width, screen.frame.minY + 8)
-        let to = NSPoint(x: min(max(x, area.minX + 30), area.maxX - 30), y: y)
-        toss(kind, from: NSPoint(x: to.x, y: min(y + width * 1.2, area.maxY - 30)), to: to, scale: 1, arc: 0)
+        var to = NSPoint(x: min(max(x, area.minX + 30), area.maxX - 30), y: y)
+        if settings.gravity {
+            to.y = groundY(at: to.x, below: position.y, on: screen) + width * 0.044
+        }
+        toss(kind, from: NSPoint(x: to.x, y: min(to.y + width * 1.2, area.maxY - 30)), to: to, scale: 1, arc: 0)
     }
 
     private func toss(_ kind: String, from: NSPoint, to: NSPoint, scale: CGFloat, arc: CGFloat) {

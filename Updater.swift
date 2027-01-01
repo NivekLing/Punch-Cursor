@@ -15,6 +15,8 @@ import SwiftUI
 
     @Published var state = State.idle
     @Published var notes = ""
+    /// Opens the update window; set by the app.
+    var present: () -> Void = {}
     private var download: URL?
 
     private struct Release: Decodable {
@@ -36,7 +38,24 @@ import SwiftUI
         other.compare(version(of: .main), options: .numeric) == .orderedDescending
     }
 
+    /// A check you asked for: the window opens if there is something newer.
+    func checkAndShow() async {
+        await check()
+        if case .available = state { present() }
+    }
+
+    /// The check at launch. It stays silent unless there is something newer.
+    func checkAtLaunch() async {
+        try? await Task.sleep(nanoseconds: 4_000_000_000)
+        guard state == .idle else { return }
+        await check()
+        if case .available = state { present() } else { state = .idle }
+    }
+
+    static var current: String { version(of: .main) }
+
     func check() async {
+        if state == .downloading || state == .checking { return }
         state = .checking
         notes = ""
         do {
@@ -124,7 +143,7 @@ import SwiftUI
     }
 }
 
-/// The status line and button at the bottom right of the Settings page.
+/// The bottom of the Settings page: check at launch, and check now.
 struct UpdateBar: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject private var updater = Updater.shared
@@ -144,26 +163,108 @@ struct UpdateBar: View {
     private var busy: Bool { updater.state == .checking || updater.state == .downloading }
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 6) {
-            if case .available = updater.state, !updater.notes.isEmpty {
-                ScrollView {
-                    Text(updater.notes).font(.caption).frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(height: 70)
-            }
+        VStack(spacing: 10) {
+            Divider()
+            Toggle(settings.t("autoCheck"), isOn: $settings.autoCheck)
+                .toggleStyle(.switch)
+                .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 10) {
-                Spacer()
                 if busy { ProgressView().controlSize(.small) }
                 Text(message).font(.callout).foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
                 if case .available = updater.state {
-                    Button(settings.t("updateNow")) { Task { await updater.install() } }
+                    Button(settings.t("viewUpdate")) { updater.present() }
                         .buttonStyle(.borderedProminent)
                 }
-                Button(settings.t("checkUpdate")) { Task { await updater.check() } }
+                Button(settings.t("checkUpdate")) { Task { await updater.checkAndShow() } }
                     .disabled(busy)
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 12)
+        .padding(.horizontal, 24)
+        .padding(.top, 4)
+        .padding(.bottom, 14)
+    }
+}
+
+/// The window that offers a newer version and lists what changed.
+struct UpdateView: View {
+    @ObservedObject var settings: AppSettings
+    @ObservedObject private var updater = Updater.shared
+    let close: () -> Void
+
+    private struct Line: Identifiable {
+        let id: Int
+        var text: String
+        let bullet: Bool
+    }
+
+    /// The release notes as separate points; wrapped lines are joined again.
+    private var lines: [Line] {
+        var found: [Line] = []
+        for raw in updater.notes.components(separatedBy: .newlines) {
+            let text = raw.trimmingCharacters(in: .whitespaces)
+            if text.isEmpty { continue }
+            if text.hasPrefix("- ") || text.hasPrefix("* ") {
+                found.append(Line(id: found.count, text: String(text.dropFirst(2)), bullet: true))
+            } else if raw.hasPrefix(" "), !found.isEmpty {
+                found[found.count - 1].text += " " + text
+            } else {
+                found.append(Line(id: found.count, text: text.replacingOccurrences(of: "#", with: ""), bullet: false))
+            }
+        }
+        return found
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 16) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .frame(width: 72, height: 72)
+                VStack(alignment: .leading, spacing: 5) {
+                    if case .available(let version) = updater.state {
+                        Text("Punch Cursor \(version)").font(.title2).bold()
+                    } else {
+                        Text("Punch Cursor").font(.title2).bold()
+                    }
+                    Text(settings.t("updateTitle")).font(.headline)
+                    Text("\(settings.t("youHave")) \(Updater.current)").font(.callout).foregroundColor(.secondary)
+                }
+            }
+            Text(settings.t("whatsNew")).font(.headline)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(lines) { line in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            if line.bullet { Text("•").foregroundColor(.accentColor) }
+                            Text(line.text).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+            }
+            .frame(height: 220)
+            .background(Color.gray.opacity(0.12))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            HStack(spacing: 10) {
+                if updater.state == .downloading {
+                    ProgressView().controlSize(.small)
+                    Text(settings.t("updating")).foregroundColor(.secondary)
+                } else if updater.state == .failed {
+                    Text(settings.t("updateFailed")).foregroundColor(.secondary)
+                }
+                Spacer()
+                Button(settings.t("later"), action: close)
+                if case .available = updater.state {
+                    Button(settings.t("updateNow")) { Task { await updater.install() } }
+                        .keyboardShortcut(.defaultAction)
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+        }
+        .padding(24)
+        .frame(width: 460)
     }
 }
